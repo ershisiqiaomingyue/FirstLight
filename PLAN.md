@@ -1,6 +1,6 @@
 # FirstLight 工作计划
 
-下一步：实施 M0，验证可与当前共享库共存的 ACP 修订，运行 mock 引擎集成测试，再开始 FirstLight 对话壳。
+下一步：协议层已实证「选智能体 → 发消息 → 收流 → 切模型」（claude 走 `model=opus`，见进度末尾），接下来在桌面端窗口里把同一条链路点一遍（`npm run dev:desktop`：选智能体、发消息、收流、切模型与思考强度、重开一个会话确认档位被记住），结果记进 PLAN.md；再按 acp 分支三选一的结论决定 terminal-core 是否拉进 CLI 通道。
 
 ## 进度
 - 新建 PLAN.md，运行 `rg -n 下一步 PLAN.md`，已定位当前任务。
@@ -122,3 +122,31 @@
 - Chrome 针对复现问题实测 1560px／DPR2 和 860px，侧栏可见、聊天列占剩余宽度、输入框和头像与聊天列对齐；切页后布局正常。
 - 查清 tmp/orca-main 触发整页刷新：Vite 递归监听整个项目根目录且不读 .gitignore，变动文件不在模块图时回落 full-reload，任意 tsconfig.json 变动还会清缓存后强制重载；已用 1471 端口复现。
 - vite.config.ts 增加 server.watch.ignored 排除 tmp。1471 端口 A/B 复测：tmp 内 html 与 tsconfig.json 变动均无输出，根目录 html 仍打印 page reload；npm run build 在 WorkspaceSidebar.tsx 的 import.meta.glob 上报缺 vite/client 类型，为既有问题，与本改动无关。
+
+- 建 crates/ 私有 workspace（resolver=2，成员 acp-core、agent-catalog，publish=false，可相对路径被 src-tauri 依赖）。acp-core 从 core-libs 的 acp 分支 git archive 到位（11 个文件），agent-client-protocol 用镜像里的 =5.0.0。cargo test -p agent-catalog 7 passed。
+- 新增 crates/agent-catalog：按档位（一级 claude/codex/dsh、二级 workbuddy/grok、三级 kimi/qoder/zcode、其他 gemini/opencode）登记集成方式枚举 Integration（Acp/CliOnly/AppOnly）、安装方式 InstallMethod（Npx/Global/Manual），并探测本机 CLI 与 App 目录。
+- 新增 src-tauri/src/agent.rs：只包 acp-core 的 EngineManager（open/prompt/cancel/answer/set_option/shutdown），不碰界面状态、不用 tauri。
+- 重写 src-tauri/src/lib.rs：删掉内存假后端，snapshot/refresh_agents/install_agent/debug_handshake/submit_turn/cancel_turn/answer_permission/set_session_option/save_draft 全部走真实 ACP；事件泵把 session/update 翻成 phase、消息、工具卡、用量与通知，并通过 conversation://snapshot 广播。
+- cargo check --manifest-path src-tauri\Cargo.toml 通过：先报 E0599/E0308（PermissionAsked.input 是 Option<Value>），改成 as_ref 后 Finished，无警告。
+- run() 改为 build + run 回调：RunEvent::Exit 时 block_on(shutdown()) 收子进程，避免 npm/dsh/gemini 在后台留孤儿。
+
+- src/pages/conversation/pickers.tsx：AgentPicker 用 Rain UI Select 按档位分组列目录、未装项写明原因且禁选；SessionControls 从 configOptions 认 model/thought_level/mode 三类，模型与思考强度复用 Rain UI ModelProviderPicker，回写只用引擎给的 option id 与 value id（dsh 的复合模型值原样回传）。
+- ConversationPage.tsx 接上引擎选择、切换模型与思考强度：未选引擎时自动取第一个 ready，会话内锁引擎（换引擎等于换会话），回合运行中禁用控件；setSessionOption 回包直接替换该会话 options。npx tsc --noEmit 与 npm run build 均通过。
+- Debug 按钮改为纯图标（aria-label/title 为 Debug）。新增 src/shell/DebugPanel.tsx：「引擎自检」跑 refresh_agents 与逐引擎 debug_handshake，把通道、steps、错误写进等宽日志区；desktop.css 补 .desktop-debug-log 的滚动、等宽与换行。
+- 新增设置分类「智能体」：AgentSettings 打开即 loadSnapshot 自动检测，分档列出每个引擎的 CLI 路径与应用路径，缺失项给一键安装（npm 全局 / npx 临时 / 手动只给说明），每行「对话 / CLI」选择框存在本机并即时反馈到对话页（选 CLI 的引擎不再出现在智能体选择器）。design.md 第 28、38 行同步更新。
+- 本轮验证：npx tsc --noEmit 无输出，npm run build ✓ built in 1.80s（仅 500 kB 分包提示），npm test 3 passed；1471 端口起 Vite 拉到 /、main.tsx、AgentSettings、agentMode、SettingsDialog、DebugPanel、ConversationPage 全部 200 并完成转换。
+- Debug 浮窗补第三项「会话控件」：只读快照，打印对话页可选引擎、被设为 CLI 而排除的引擎，以及每个会话的选项 kind/id/当前值/档位数，用来核对模型与思考强度确实由引擎回带。
+- core-libs 的 acp 分支逐个看过（10 个目录）：acp-core 已拉（11 文件）；agent-client-protocol 与 -derive 不抄，改用镜像上的 =5.0.0；agent-core 343 文件且强依赖 android-core/document-core/os-core/remote-core，与本机桌面端无关，不拉；tool-core 是宿主执行工具时的契约与路径策略，对话收发用不到，不拉；terminal-core 只有 8 个源文件、纯逻辑（PTY 由宿主建），是「CLI 通道」真正落地时要的那块，受 remote-core（62 文件）依赖拖累，等实现 CLI 时再剥依赖拉入；其余 android/os/remote/document-core 无关。
+- 新增 crates/acp-core/examples/handshake.rs：一条命令跑通 connect → initialize → session/new 并打印每个 configOption 的 id/当前值/档位数，用来在终端证明 ACP 通道（cargo run --manifest-path crates\Cargo.toml -p acp-core --example handshake -- <engine_id> <绝对路径> [prompt]）。
+- 握手自检实跑（本机）：dsh ✓ 已连接 deepseek-harness-acp（协议版本 1）· load=false resume=true，会话 0408618d… · 选项 2 个（model = ["deepseek-official","deepseek-v4-flash"] 4 档、reasoning_effort = high 4 档）；claude-acp ✓（全局装 @zed-industries/claude-code-acp 后）已连接 @zed-industries/claude-code-acp · load=true resume=true，选项 2 个（model = "balanced[1m]" 5 档、mode = "default" 5 档 —— claude 侧没有 thought_level，思考强度只有 dsh 这类引擎才有）；gemini 已连接 gemini-cli（load=true resume=false），session/new 报 Gemini API key is missing，属凭据未配，非通道问题。
+- 修一个真 bug：ACP 要求 cwd 是绝对路径，新会话默认 workspace 为空，dsh 直接回 Invalid params: cwd must be an absolute path。lib.rs 新增 resolve_workspace：空值落到用户主目录、相对路径补成绝对路径、目录不存在给中文错误，submit_turn 改走它。cargo check 通过。
+- 记一个待修：npx/`*.cmd` 那一层是 cmd.exe → node，启动超时后我们只 cancel 掉连接任务，Windows 上孙进程会留成孤儿（node 占着管道，终端看着像卡住）。要彻底收干净得拿子进程 pid 做 taskkill /T 或 JobObject，SDK 侧的 AcpAgent 没把 pid 露出来。
+
+
+
+- 查清 claude 通道发消息必报「selected model 不存在」的原因：本机 `C:\Users\95233\.claude\settings.json` 把 `ANTHROPIC_MODEL` 指到 `balanced[1m]`、sonnet 指到 `codeArts-ds[1m]`、haiku 指到 `smart[1m]`，而它指向的代理 `http://127.0.0.1:3065/v1/models` 只提供 `deepseek-v4.1-flash` 一个模型（DeepSeek-V4.1-Flash，reasoning_efforts low/high/max）。别名指的三个名字上游根本不存在 —— 是配置/上游问题，不是 ACP 通道问题。
+- 换 `model=opus`（映射到 `deepseek-v4.1-flash[1m]`）后一条完整回合真跑通：`已切 model → opus，引擎回报当前值 "opus"` → `agent · text_delta "收到"` → `事件 · usage` → `回合结束 · Ok(EndTurn)`。这就是「选智能体 → 发消息 → 收消息 → 切模型」在协议层的实证。
+- handshake 示例两处修正：事件打印原来读 `sessionUpdate`（我们的 AgentEvent 形状是 `type`/`text`），只打得出 `agent · ?`，改成读 `type` 并带上增量文本；事件窗口 40 → 200，否则看不出正文真的流出来。
+- gemini `Gemini API key is missing`、dsh `Insufficient Balance` 都是账号/凭据侧的事，通道本身已握手成功，不作为待修项。
+- 新增档位记忆：`src/pages/conversation/enginePrefs.ts` 按引擎记住上次的模型/思考强度/模式（localStorage `firstlight.engine-prefs`，读档坏了一律当没存过）；`submit_turn` 新增 `optionPrefs`，在会话连上之后、发第一条消息之前按引擎自己 `configOptions` 的顺序依次 `set_config_option` 套用 —— 顺序很关键，有的引擎换模式会把模型重置回默认档。切失败只打一行日志、不拦住这轮消息。
+- 新增 `src-tauri/src/agent.rs::ordered_prefs` 与 3 个单测（跟随引擎顺序、丢掉引擎没有的档位、空集合不下发），`cargo test --lib` 3 passed；`tests/enginePrefs.test.mts` 4 个单测（按引擎隔离、后者覆盖前者、空 id 丢弃、存储损坏回落），`node --test` 7 passed；`npx tsc --noEmit`、`cargo check` 均通过。

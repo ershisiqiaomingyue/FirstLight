@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["acp-core", "agent-catalog"]
+
+# FirstLight 自己的 Rust 能力层。与 ../core-libs 同样的约束：
+# 私有 workspace（publish = false）、宿主无关（不许 use tauri）、
+# 由 src-tauri 以相对路径依赖引入，不打 tag、不写版本号。

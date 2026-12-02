@@ -17,7 +17,12 @@ path = "src/main.rs"
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
+acp-core = { path = "../crates/acp-core" }
+agent-catalog = { path = "../crates/agent-catalog" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 只用来命名 `acp-core::EngineManager::subscribe` 返回的事件通道，以及给事件泵
+# 加超时。真正的运行时是 Tauri 自带的多线程 tokio，不需要自己建。
+tokio = { version = "1", features = ["sync", "time"] }
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"

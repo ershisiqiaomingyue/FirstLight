@@ -1,15 +1,24 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { Alert, AlertDescription } from "rain-ui";
-import { answerPermission, cancelTurn, loadSnapshot, saveDraft, submitTurn, watchSnapshot } from "./api";
+import {
+  answerPermission,
+  cancelTurn,
+  loadSnapshot,
+  saveDraft,
+  setSessionOption,
+  submitTurn,
+  watchSnapshot,
+} from "./api";
 import { Composer } from "./Composer";
 import { ConversationEmptyState, ConversationThread } from "./ConversationThread";
 import { isTurnRunning, visibleOrb } from "./effects";
+import { rememberedChoices, rememberChoice } from "./enginePrefs";
+import { AgentPicker, SessionControls } from "./pickers";
 import { WorkspaceSidebar, workspaceName } from "./sidebar/WorkspaceSidebar";
+import { chatEngines, subscribeAgentModes } from "../settings/agentMode";
 import type { Snapshot } from "./types";
 import "./conversation.css";
-
-const defaultEngineId = "mock";
 
 export function ConversationPage({ active, preview, beamEnabled, selectedId, onSelect }: {
   active: boolean;
@@ -23,6 +32,7 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
   const [draft, setDraft] = useState("");
   const [workspace, setWorkspace] = useState("");
   const [openedProjects, setOpenedProjects] = useState<string[]>([]);
+  const [engineId, setEngineId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submissionInFlight = useRef(false);
   const skipSave = useRef(true);
@@ -43,6 +53,18 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
   }, []);
 
   const session = snapshot?.sessions.find((item) => item.id === selectedId) ?? null;
+  // 设置里把某个智能体改成「CLI」，这里就不再列它。
+  const engines = chatEngines(snapshot?.engines ?? []);
+
+  const [, bumpAgentModes] = useState(0);
+  useEffect(() => subscribeAgentModes(() => bumpAgentModes((value) => value + 1)), []);
+
+  // 没主动选过就用第一个能对话的引擎，免得空着选择器、发送时才报「未就绪」。
+  useEffect(() => {
+    if (engineId) return;
+    const ready = engines.find((item) => item.status === "ready");
+    if (ready) setEngineId(ready.id);
+  }, [engines, engineId]);
 
   useEffect(() => {
     stick.current = true;
@@ -63,7 +85,7 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
     return () => window.clearTimeout(handle);
   }, [draft, session?.id]);
 
-  const engine = snapshot?.engines.find((item) => item.id === defaultEngineId);
+  const engine = engines.find((item) => item.id === (session?.engineId ?? engineId));
   const orb = session ? visibleOrb(session.phase, session.orb) : null;
   const canSend = draft.trim().length > 0 && !submitting && !(session && isTurnRunning(session.phase));
 
@@ -92,12 +114,15 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
     try {
       const targetWorkspace = session ? undefined : workspace || await pickWorkspace();
       if (!session && !targetWorkspace) return;
+      const targetEngine = session?.engineId ?? engineId;
       const next = await submitTurn({
         requestId: crypto.randomUUID(),
         text: draft.trim(),
         conversationId: session?.id,
         workspace: targetWorkspace ?? undefined,
-        engineId: session ? undefined : defaultEngineId,
+        engineId: session ? undefined : engineId || undefined,
+        // 新会话一连上就套用这台引擎上次的档位：默认模型不一定可用，先切好再发。
+        optionPrefs: session ? undefined : rememberedChoices(targetEngine),
       });
       setSnapshot(next);
       const created = session?.id ?? next.sessions[0]?.id ?? null;
@@ -115,6 +140,30 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
     if (!session?.turnId) return;
     try {
       setSnapshot(await cancelTurn(session.id, session.turnId));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+
+  /** 换模型 / 思考强度 / 交互模式。回带的是智能体自己刷新后的选项，直接替换。 */
+  async function changeOption(optionId: string, value: string) {
+    if (!session) return;
+    const conversationId = session.id;
+    setError(null);
+    try {
+      const options = await setSessionOption({ conversationId, optionId, value });
+      // 引擎认了才记：切换被拒还记下来，下次新建会话会套一个同样会被拒的值。
+      rememberChoice(session.engineId, optionId, value);
+      setSnapshot((current) =>
+        current
+          ? {
+              ...current,
+              sessions: current.sessions.map((item) =>
+                item.id === conversationId ? { ...item, options } : item,
+              ),
+            }
+          : current,
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -193,6 +242,26 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
               allowPick={!session}
               onSend={() => void send()}
               onStop={() => void stop()}
+              controls={
+                <>
+                  <AgentPicker
+                    engines={engines}
+                    value={session?.engineId ?? engineId}
+                    // 会话建好之后引擎就跟着会话走：换引擎等于换会话，这一版先锁住。
+                    disabled={Boolean(session)}
+                    onChange={setEngineId}
+                  />
+                  {session ? (
+                    <SessionControls
+                      session={session}
+                      engineName={session.engineName}
+                      // 一轮还没跑完就换档，容易和正在进行的回复打架，先只让空闲时改。
+                      disabled={isTurnRunning(session.phase)}
+                      onOptionChange={(optionId, value) => void changeOption(optionId, value)}
+                    />
+                  ) : null}
+                </>
+              }
             />
           </div>
         </div>

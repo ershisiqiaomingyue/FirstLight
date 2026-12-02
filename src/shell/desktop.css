@@ -50,6 +50,21 @@
   background: var(--desktop-selection);
 }
 
+.desktop-debug-log {
+  max-height: 220px;
+  margin: 4px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--desktop-selection);
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: hsl(var(--foreground));
+}
+
 .desktop-body {
   display: grid;
   flex: 1;

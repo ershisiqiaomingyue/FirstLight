@@ -1,5 +1,5 @@
 import { BorderBeam } from "border-beam";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AppIcon, Button, Textarea } from "rain-ui";
 import { isTurnRunning, promptBeams } from "./effects";
 
@@ -30,6 +30,7 @@ export function Composer({
   onSend,
   onStop,
   allowPick,
+  controls,
 }: {
   value: string;
   placeholder: string;
@@ -41,6 +42,8 @@ export function Composer({
   onSend: () => void;
   onStop: () => void;
   allowPick: boolean;
+  /** 智能体 / 模型 / 思考强度选择器，排在发送键左边。 */
+  controls?: ReactNode;
 }) {
   const composing = useRef(false);
   const busy = phase !== undefined && isTurnRunning(phase);
@@ -80,7 +83,7 @@ export function Composer({
           onCompositionStart={() => { composing.current = true; }}
           onCompositionEnd={() => { composing.current = false; }}
         />
-        <div className="mt-2 flex items-center justify-between">
+        <div className="mt-2 flex items-center justify-between gap-2">
           <Button
             type="button"
             variant="secondary"
@@ -90,27 +93,30 @@ export function Composer({
             onClick={onPick}
             className={`${promptShape} ${promptIdle}`}
           />
-          <BorderBeam
-            active={beams.action}
-            size="sm"
-            theme="dark"
-            strength={0.85}
-            borderRadius={16}
-            className="inline-flex size-8 shrink-0"
-            data-prompt-beam="action"
-          >
-            <Button
-              type={busy ? "button" : "submit"}
-              variant="secondary"
-              size="icon"
-              icon={<AppIcon name={busy ? "square-fill" : "send"} className="size-4" aria-hidden="true" />}
-              aria-label={actionLabel}
-              title={actionLabel}
-              disabled={busy ? phase === "cancelling" : !canSend}
-              onClick={busy ? onStop : undefined}
-              className={!busy && canSend ? "prompt-action prompt-action-ready" : "prompt-action"}
-            />
-          </BorderBeam>
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+            {controls}
+            <BorderBeam
+              active={beams.action}
+              size="sm"
+              theme="dark"
+              strength={0.85}
+              borderRadius={16}
+              className="inline-flex size-8 shrink-0"
+              data-prompt-beam="action"
+            >
+              <Button
+                type={busy ? "button" : "submit"}
+                variant="secondary"
+                size="icon"
+                icon={<AppIcon name={busy ? "square-fill" : "send"} className="size-4" aria-hidden="true" />}
+                aria-label={actionLabel}
+                title={actionLabel}
+                disabled={busy ? phase === "cancelling" : !canSend}
+                onClick={busy ? onStop : undefined}
+                className={!busy && canSend ? "prompt-action prompt-action-ready" : "prompt-action"}
+              />
+            </BorderBeam>
+          </div>
         </div>
       </form>
     </BorderBeam>

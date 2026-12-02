@@ -4,9 +4,9 @@ import { useRef, useState } from "react";
 import {
   AppIcon, Avatar, AvatarFallback, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Popover, PopoverContent, PopoverTrigger,
-  UICheckbox,
 } from "rain-ui";
 import { SettingsDialog } from "../pages/settings/SettingsDialog";
+import { DebugPanel } from "./DebugPanel";
 
 const destinations = {
   home: { label: "主页", icon: "home" },
@@ -60,20 +60,15 @@ export function DesktopMenu({ surface, onNavigate, onNew, preview, onPreviewChan
         <PopoverTrigger asChild>
           <Button
             variant="ghost"
-            size="sm"
+            size="icon"
             className="desktop-debug"
-            title="组件调试"
+            aria-label="Debug"
+            title="Debug"
             icon={<AppIcon name="bug" className="size-3.5" aria-hidden="true" />}
-          >
-            Debug
-          </Button>
+          />
         </PopoverTrigger>
-        <PopoverContent align="end" sideOffset={8} className="w-52 p-2" aria-label="组件调试">
-          <p className="px-2 py-1 text-xs font-medium text-muted-foreground">组件调试</p>
-          <label className="desktop-debug-option">
-            <UICheckbox checked={preview} onCheckedChange={(checked) => onPreviewChange(checked === true)} />
-            <span>对话导航内容</span>
-          </label>
+        <PopoverContent align="end" sideOffset={8} className="w-80 p-2" aria-label="组件调试">
+          <DebugPanel preview={preview} onPreviewChange={onPreviewChange} />
         </PopoverContent>
       </Popover>
       <div className="desktop-window-actions">
