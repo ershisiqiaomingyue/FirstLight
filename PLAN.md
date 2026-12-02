@@ -120,3 +120,5 @@
 - desktop.css 收回全局导航样式并解除主区布局对页面类型的限制，rg 校验通过。
 - conversation.css 显式指定侧栏和对话区各自的网格区域，npm run build 通过。
 - Chrome 针对复现问题实测 1560px／DPR2 和 860px，侧栏可见、聊天列占剩余宽度、输入框和头像与聊天列对齐；切页后布局正常。
+- 查清 tmp/orca-main 触发整页刷新：Vite 递归监听整个项目根目录且不读 .gitignore，变动文件不在模块图时回落 full-reload，任意 tsconfig.json 变动还会清缓存后强制重载；已用 1471 端口复现。
+- vite.config.ts 增加 server.watch.ignored 排除 tmp。1471 端口 A/B 复测：tmp 内 html 与 tsconfig.json 变动均无输出，根目录 html 仍打印 page reload；npm run build 在 WorkspaceSidebar.tsx 的 import.meta.glob 上报缺 vite/client 类型，为既有问题，与本改动无关。

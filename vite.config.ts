@@ -8,6 +8,11 @@ export default defineConfig({
     port: 1470,
     strictPort: true,
     host: "127.0.0.1",
+    watch: {
+      // tmp/ 只放 Orca 参考检出，不参与构建。Vite 默认递归监听整个项目根目录，
+      // 且不读 .gitignore，不忽略会让外部工具写 tmp 时触发整页刷新。
+      ignored: ["**/tmp/**"],
+    },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
