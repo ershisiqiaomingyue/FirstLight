@@ -216,3 +216,13 @@
 2. `usage.rs` 目前只认 Claude 的 transcript，其他引擎的用量要补（否则成本面板只对一家诚实）。
 3. 应用探测根目录只有 `%LOCALAPPDATA%\Programs` + `Program Files`，macOS / Linux 的根还是空的——不在本机验证过的路径不硬写。
 4. `src-tauri/tauri.conf.json` 是否要留 CDP 端口（现在的决定是不留）。
+
+## 补记：收孤儿卡在哪（SDK 不把 pid 露出来）
+
+查过 vendored 的 `agent-client-protocol` 5.6.1：`struct ChildGuard(Child)` 是私有的，`AcpAgent` 上没有 `pid()` / `kill()`，`spawn_connection()` 之外根本拿不到那个 `Child`。所以 `taskkill /T /F` 这条路的第一步不是写命令，而是先拿到 pid。三条可行路径按代价排：
+
+1. **自己实现 stdio transport 传给 `ClientBuilder::connect_with`**（crate 的 transport 是泛型的）。进程由我们自己 `Command::spawn`，pid 当场就有：Windows 走 `taskkill /T /F /PID`，Unix 继续 `setpgid` + 杀进程组。代价是得自己接一遍 stderr 捕获和 debug 回调，等于绕开 `AcpAgent` 的便利层。
+2. **给应用进程挂 JobObject**（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）。它不解决「应用还活着、单次握手超时」的孤儿，但能保证应用退出或崩溃时不留引擎，和第 1 条互补。
+3. **fork 一份 SDK 打个最小补丁**把 `ChildGuard.0.id()` 露出来（或提 PR）。改动最小，维护成本最高。
+
+今晚不动它的理由：正在跑通的五家引擎全走这条 spawn 路径，凌晨动它风险大于收益；测试已经能覆盖行为，缺口是已知且可复现的，早上第一件就做它。
