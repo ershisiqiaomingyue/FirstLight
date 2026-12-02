@@ -821,16 +821,16 @@ async fn submit_turn(
                 id.clone()
             }
             None => {
-                let workspace = input.workspace.as_deref().unwrap_or("").trim().to_string();
-                if workspace.is_empty() {
-                    return Err("先选一个工作目录".into());
-                }
+                // 没选目录就落到主目录：系统目录选择框不该在点发送之后才弹出来，
+                // 取消一次还会把刚写的消息闷掉。会话里直接记真实路径，标题下面看得见。
+                let workspace = resolve_workspace(&app, input.workspace.as_deref().unwrap_or(""))?;
                 let engine_id = input.engine_id.clone().unwrap_or_default();
                 chat_engine(&presences, &engine_id)?;
                 let id = format!("c{}", now_ms());
-                model
-                    .sessions
-                    .insert(0, Session::new(id.clone(), workspace, engine_id));
+                model.sessions.insert(
+                    0,
+                    Session::new(id.clone(), workspace.display().to_string(), engine_id),
+                );
                 id
             }
         };

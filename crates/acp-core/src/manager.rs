@@ -745,6 +745,11 @@ impl EngineManager {
         Ok(running.shared.respond_permission(request_id, option_id).await)
     }
 
+    /// 切换会话里的一个选项(模型 / 思考强度 / 模式)。
+    ///
+    /// 引擎常把「换模型」当成一次整体重置:换完模型顺手把思考强度打回默认档,
+    /// 用户刚选的 `max` 就没了。所以切完先比对一次,被顺手改掉的其它选项按
+    /// 切换前的值再设回去 —— 用户动的是这一个,别的不该跟着变。
     pub async fn set_config_option(
         &self,
         engine_id: &str,
@@ -767,93 +772,40 @@ impl EngineManager {
                 reason: "initialize 尚未完成".into(),
             });
         };
-        // 老式 `models` 声明的引擎没有 configOptions 通道:换模型走
-        // `session/set_model`。标记由 `session_config_options` 打在合成选项上。
-        let legacy = {
+        let before = {
             let sessions = running.shared.sessions.read().await;
             sessions
                 .get(&acp_session_id)
-                .and_then(|entry| {
-                    entry
-                        .config_options
-                        .iter()
-                        .find(|option| {
-                            option.get("id").and_then(|value| value.as_str()) == Some(config_id)
-                        })
-                })
-                .and_then(|option| option.get("acpLegacy").and_then(|value| value.as_str()))
-                .map(str::to_string)
+                .map(|entry| entry.config_options.clone())
+                .unwrap_or_default()
         };
-        let returned: Vec<serde_json::Value> = match legacy.as_deref() {
-            Some("model") => {
-                send_untyped(
-                    &connection,
-                    "session/set_model",
-                    serde_json::json!({
-                        "sessionId": acp_session_id.clone(),
-                        "modelId": value_id,
-                    }),
-                )
-                .await?;
-                Vec::new()
-            }
-            // 权限模式:引擎只认 `session/set_mode`。换完立刻生效,不重启进程。
-            Some("mode") => {
-                send_untyped(
-                    &connection,
-                    "session/set_mode",
-                    serde_json::json!({
-                        "sessionId": acp_session_id.clone(),
-                        "modeId": value_id,
-                    }),
-                )
-                .await?;
-                Vec::new()
-            }
-            _ => {
-                let response = connection
-                    .send_request(SetSessionConfigOptionRequest::new(
-                        acp_session_id.clone(),
-                        config_id.to_string(),
-                        SessionConfigOptionValue::from(SessionConfigValueId::new(
-                            value_id.to_string(),
-                        )),
-                    ))
-                    .block_task()
-                    .await
-                    .map_err(|error| AcpError::Rpc {
-                        method: "session/set_config_option".into(),
-                        message: error.to_string(),
-                    })?;
-                response
-                    .config_options
-                    .iter()
-                    .map(|option| serde_json::to_value(option).unwrap_or(serde_json::Value::Null))
-                    .collect()
-            }
-        };
-        if let Some(entry) = running.shared.sessions.write().await.get_mut(&acp_session_id) {
-            if !returned.is_empty() {
-                entry.config_options = returned;
-            } else {
-                for option in entry.config_options.iter_mut() {
-                    let Some(id) = option.get("id").and_then(|value| value.as_str()) else {
-                        continue;
-                    };
-                    if id != config_id {
-                        continue;
-                    }
-                    if let Some(object) = option.as_object_mut() {
-                        object.insert(
-                            "currentValue".into(),
-                            serde_json::Value::String(value_id.to_string()),
-                        );
-                    }
+        let returned =
+            apply_config_option(&running, &connection, &acp_session_id, config_id, value_id).await?;
+        let mut current = merge_option_change(before.clone(), returned, config_id, value_id);
+        for (id, value) in options_to_restore(&before, &current, config_id) {
+            match apply_config_option(&running, &connection, &acp_session_id, &id, &value).await {
+                Ok(returned) => {
+                    current = merge_option_change(current, returned, &id, &value);
                 }
+                // 还原失败不拦调用方:这一项已经是引擎给的值,只是没保住用户的选择。
+                Err(error) => info!(
+                    engine = engine_id,
+                    option = id.as_str(),
+                    %error,
+                    "切回原档失败，保留引擎给的默认值"
+                ),
             }
-            return Ok(entry.config_options.clone());
         }
-        Ok(returned)
+        if let Some(entry) = running
+            .shared
+            .sessions
+            .write()
+            .await
+            .get_mut(&acp_session_id)
+        {
+            entry.config_options = current.clone();
+        }
+        Ok(current)
     }
 
     /// 新会话默认选上厂商配置里声明的模型。
@@ -862,6 +814,11 @@ impl EngineManager {
     /// 通常只放行了几个模型,于是新会话第一句话就回 403
     /// `key_model_access_denied`;终端里的 `claude` 读的是 `ANTHROPIC_MODEL`,
     /// 所以终端能跑、这里跑不了。声明了模型就直接选它,省掉手动改一次。
+    ///
+    /// 声明值可能是网关上的原始模型名(如 `balanced[1m]`),而 CLI 的 `--model`
+    /// 只认别名和真实模型 id —— 引擎自己会把原始名当默认值带出来,再在第一句话
+    /// 时被拒。所以这里用 [`crate::profile::model_candidates_from_env`] 给的
+    /// 别名候选,和引擎返回的模型清单求交,取第一个对得上的。
     async fn apply_declared_model(
         &self,
         engine_id: &str,
@@ -869,7 +826,12 @@ impl EngineManager {
         acp_session_id: &str,
     ) -> Option<Vec<serde_json::Value>> {
         let profile = self.profile(engine_id).await.ok()?;
-        let declared = declared_vendor_model(&profile)?;
+        let candidates = crate::profile::model_candidates_from_env(&crate::profile::vendor_env(
+            &profile,
+        ));
+        if candidates.is_empty() {
+            return None;
+        }
         let (config_id, current, values) = {
             let running = self.running(engine_id).await.ok()?;
             let sessions = running.shared.sessions.read().await;
@@ -901,9 +863,11 @@ impl EngineManager {
                 .unwrap_or_default();
             (config_id, current, values)
         };
-        if current.as_deref() == Some(declared.as_str()) || !values.contains(&declared) {
-            return None;
-        }
+        // 按候选顺序取第一个「引擎真的列出来、且不是当前值」的:候选是别名，
+        // 清单是引擎自己给的,两边对上才说明这个值它认。
+        let declared = candidates
+            .into_iter()
+            .find(|value| values.contains(value) && current.as_deref() != Some(value.as_str()))?;
         info!(
             engine = engine_id,
             model = declared.as_str(),
@@ -942,6 +906,159 @@ impl EngineManager {
 /// 会话类响应里有两处会被类型化结构丢掉:「老式」`models`/`modes` 在 v1 schema
 /// 里没有位置,`configOptions` 本身又是可选的。统一走 untyped 通道,取哪一路
 /// 交给 `session_config_options` 判断。
+/// 把一次切换真正发给引擎。
+///
+/// 三条通道:标准 `session/set_config_option`;老式 `models` 声明的引擎走
+/// `session/set_model`;老式 `modes` 声明的走 `session/set_mode`。后两条不回带
+/// 选项集,标记由 `session_config_options` 打在合成选项的 `acpLegacy` 上。
+async fn apply_config_option(
+    running: &RunningEngineRef,
+    connection: &ConnectionTo<Agent>,
+    acp_session_id: &str,
+    config_id: &str,
+    value_id: &str,
+) -> AcpResult<Vec<serde_json::Value>> {
+    let legacy = {
+        let sessions = running.shared.sessions.read().await;
+        sessions
+            .get(acp_session_id)
+            .and_then(|entry| {
+                entry.config_options.iter().find(|option| {
+                    option.get("id").and_then(|value| value.as_str()) == Some(config_id)
+                })
+            })
+            .and_then(|option| option.get("acpLegacy").and_then(|value| value.as_str()))
+            .map(str::to_string)
+    };
+    match legacy.as_deref() {
+        Some("model") => {
+            send_untyped(
+                connection,
+                "session/set_model",
+                serde_json::json!({
+                    "sessionId": acp_session_id,
+                    "modelId": value_id,
+                }),
+            )
+            .await?;
+            Ok(Vec::new())
+        }
+        // 权限模式:引擎只认 `session/set_mode`。换完立刻生效,不重启进程。
+        Some("mode") => {
+            send_untyped(
+                connection,
+                "session/set_mode",
+                serde_json::json!({
+                    "sessionId": acp_session_id,
+                    "modeId": value_id,
+                }),
+            )
+            .await?;
+            Ok(Vec::new())
+        }
+        _ => {
+            let response = connection
+                .send_request(SetSessionConfigOptionRequest::new(
+                    acp_session_id.to_string(),
+                    config_id.to_string(),
+                    SessionConfigOptionValue::from(SessionConfigValueId::new(value_id.to_string())),
+                ))
+                .block_task()
+                .await
+                .map_err(|error| AcpError::Rpc {
+                    method: "session/set_config_option".into(),
+                    message: error.to_string(),
+                })?;
+            Ok(response
+                .config_options
+                .iter()
+                .map(|option| serde_json::to_value(option).unwrap_or(serde_json::Value::Null))
+                .collect())
+        }
+    }
+}
+
+/// 把一次切换的结果并回选项集。
+///
+/// 引擎回带了完整选项就整体替换;没回带(老式 `set_model` / `set_mode`)只改这
+/// 一项的当前值,其余原样留着。
+fn merge_option_change(
+    mut current: Vec<serde_json::Value>,
+    returned: Vec<serde_json::Value>,
+    config_id: &str,
+    value_id: &str,
+) -> Vec<serde_json::Value> {
+    if !returned.is_empty() {
+        return returned;
+    }
+    for option in current.iter_mut() {
+        if option.get("id").and_then(|value| value.as_str()) != Some(config_id) {
+            continue;
+        }
+        if let Some(object) = option.as_object_mut() {
+            object.insert(
+                "currentValue".into(),
+                serde_json::Value::String(value_id.to_string()),
+            );
+        }
+    }
+    current
+}
+
+/// 切一个选项之后,被引擎顺手改掉的其它选项。
+///
+/// 只认三类用户会自己选的用途(`model` / `thought_level` / `mode`);还要求原值
+/// 在新清单里仍然提供 —— 换模型后引擎可能真的不再给某个强度,硬设回去只会再
+/// 报一次错。
+fn options_to_restore(
+    before: &[serde_json::Value],
+    after: &[serde_json::Value],
+    changed_id: &str,
+) -> Vec<(String, String)> {
+    let mut restores = Vec::new();
+    for option in before {
+        let Some(id) = option.get("id").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        if id == changed_id {
+            continue;
+        }
+        let category = option
+            .get("category")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        if !matches!(category, "model" | "thought_level" | "mode") {
+            continue;
+        }
+        let Some(wanted) = option.get("currentValue").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        let Some(now) = after
+            .iter()
+            .find(|candidate| candidate.get("id").and_then(|value| value.as_str()) == Some(id))
+        else {
+            continue;
+        };
+        if now.get("currentValue").and_then(|value| value.as_str()) == Some(wanted) {
+            continue;
+        }
+        let still_offered = now
+            .get("options")
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("value").and_then(|value| value.as_str()) == Some(wanted))
+            })
+            .unwrap_or(false);
+        if !still_offered {
+            continue;
+        }
+        restores.push((id.to_string(), wanted.to_string()));
+    }
+    restores
+}
+
 async fn send_untyped(
     connection: &ConnectionTo<Agent>,
     method: &str,
@@ -959,18 +1076,6 @@ async fn send_untyped(
             method: method.to_string(),
             message: error.to_string(),
         })
-}
-
-/// 厂商配置里声明的模型(目前只认 Claude 的 `ANTHROPIC_MODEL`)。
-///
-/// 与 [`crate::profile::vendor_env`] 同源:只有会读厂商配置文件的引擎才有值,
-/// 别的引擎拿到 `None`,新会话保持引擎自己的默认选择。
-fn declared_vendor_model(profile: &EngineProfile) -> Option<String> {
-    crate::profile::vendor_env(profile)
-        .into_iter()
-        .find(|(name, _)| name == "ANTHROPIC_MODEL")
-        .map(|(_, value)| value.trim().to_string())
-        .filter(|value| !value.is_empty())
 }
 
 /// 会话响应里的模型选择器(两条声明路径都认)。
@@ -1106,4 +1211,105 @@ fn legacy_model_option(models: Option<&serde_json::Value>) -> Option<serde_json:
 struct RunningEngineRef {
     shared: Arc<EngineShared>,
     info: EngineInfo,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{merge_option_change, options_to_restore};
+    use serde_json::{json, Value};
+
+    fn option(id: &str, category: &str, current: &str, values: &[&str]) -> Value {
+        json!({
+            "id": id,
+            "category": category,
+            "currentValue": current,
+            "options": values
+                .iter()
+                .map(|value| json!({ "value": value }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    fn pairs(restores: &[(String, String)]) -> Vec<String> {
+        restores
+            .iter()
+            .map(|(id, value)| format!("{id}={value}"))
+            .collect()
+    }
+
+    #[test]
+    fn untouched_options_are_left_alone() {
+        let before = vec![
+            option("model", "model", "a", &["a", "b"]),
+            option("reasoning_effort", "thought_level", "max", &["low", "high", "max"]),
+        ];
+        let after = vec![
+            option("model", "model", "b", &["a", "b"]),
+            option("reasoning_effort", "thought_level", "max", &["low", "high", "max"]),
+        ];
+        assert!(options_to_restore(&before, &after, "model").is_empty());
+    }
+
+    #[test]
+    fn model_change_that_resets_effort_restores_previous_effort() {
+        let before = vec![
+            option("model", "model", "a", &["a", "b"]),
+            option("reasoning_effort", "thought_level", "max", &["low", "high", "max"]),
+        ];
+        let after = vec![
+            option("model", "model", "b", &["a", "b"]),
+            option("reasoning_effort", "thought_level", "high", &["low", "high", "max"]),
+        ];
+        assert_eq!(
+            pairs(&options_to_restore(&before, &after, "model")),
+            vec!["reasoning_effort=max".to_string()]
+        );
+    }
+
+    #[test]
+    fn value_the_engine_no_longer_offers_is_not_forced_back() {
+        let before = vec![
+            option("model", "model", "a", &["a", "b"]),
+            option("reasoning_effort", "thought_level", "max", &["low", "high", "max"]),
+        ];
+        let after = vec![
+            option("model", "model", "b", &["a", "b"]),
+            option("reasoning_effort", "thought_level", "low", &["low", "high"]),
+        ];
+        assert!(options_to_restore(&before, &after, "model").is_empty());
+    }
+
+    #[test]
+    fn changed_option_is_never_restored() {
+        let before = vec![option("model", "model", "a", &["a", "b"])];
+        let after = vec![option("model", "model", "b", &["a", "b"])];
+        assert!(options_to_restore(&before, &after, "model").is_empty());
+    }
+
+    #[test]
+    fn unknown_category_is_left_to_the_engine() {
+        let before = vec![option("agent_config", "custom", "one", &["one", "two"])];
+        let after = vec![option("agent_config", "custom", "two", &["one", "two"])];
+        assert!(options_to_restore(&before, &after, "model").is_empty());
+    }
+
+    #[test]
+    fn legacy_reply_patches_current_value_instead_of_replacing_options() {
+        let current = vec![
+            option("model", "model", "a", &["a", "b"]),
+            option("reasoning_effort", "thought_level", "max", &["low", "high", "max"]),
+        ];
+        let merged = merge_option_change(current, Vec::new(), "model", "b");
+        assert_eq!(merged[0]["currentValue"], json!("b"));
+        assert_eq!(merged[1]["currentValue"], json!("max"));
+    }
+
+    #[test]
+    fn engine_reply_replaces_the_whole_option_set() {
+        let current = vec![option("model", "model", "a", &["a", "b"])];
+        let returned = vec![option("model", "model", "b", &["a", "b"])];
+        let merged = merge_option_change(current, returned, "model", "b");
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0]["currentValue"], json!("b"));
+    }
 }

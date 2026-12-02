@@ -7,11 +7,24 @@
 use std::path::{Path, PathBuf};
 
 use acp_core::{
-    AcpResult, AcpSessionEvent, EngineInfo, EngineManager, EngineStore, PermissionPolicy,
+    AcpError, AcpResult, AcpSessionEvent, EngineInfo, EngineManager, EngineStore, PermissionPolicy,
     SessionView,
 };
 use serde_json::Value;
 use tokio::sync::broadcast;
+
+/// 目录里的智能体 id（`claude`）和 `acp-core` 的入口档案 id（`claude-acp`）不是一套。
+///
+/// 对话页说的是「哪个智能体」，起进程要的是「哪个 ACP 入口」，换算是 `agent-catalog`
+/// 自己的事（目录里每条都写了 `integration.preset`），所以只在这里换一次，别让上层
+/// 各调用点各猜一遍 —— 猜错的表现就是「引擎档案不存在: claude」。
+pub(crate) fn preset_id(engine_id: &str) -> AcpResult<&'static str> {
+    let entry = agent_catalog::find(engine_id)
+        .ok_or_else(|| AcpError::ProfileNotFound(engine_id.to_string()))?;
+    entry.integration.preset().ok_or_else(|| {
+        AcpError::UnsupportedCapability(format!("{} 只有命令行，不能在对话页发消息", entry.label))
+    })
+}
 
 /// 把「用户上次的选择」按引擎自己声明的顺序排成待下发的 `(option id, 取值)`。
 ///
@@ -34,7 +47,7 @@ pub fn ordered_prefs(
 
 #[cfg(test)]
 mod tests {
-    use super::ordered_prefs;
+    use super::{ordered_prefs, preset_id};
     use serde_json::json;
     use std::collections::HashMap;
 
@@ -77,6 +90,20 @@ mod tests {
     fn an_empty_pref_set_sends_nothing() {
         assert!(ordered_prefs(&options(), &HashMap::new()).is_empty());
     }
+
+    #[test]
+    fn catalog_ids_map_to_the_acp_preset_that_can_actually_be_launched() {
+        assert_eq!(preset_id("claude").unwrap(), "claude-acp");
+        assert_eq!(preset_id("codex").unwrap(), "codex-acp");
+        // 自家引擎没有适配层，目录 id 和预设 id 同名。
+        assert_eq!(preset_id("dsh").unwrap(), "dsh");
+    }
+
+    #[test]
+    fn catalog_entries_without_an_acp_entry_are_rejected_instead_of_guessed() {
+        assert!(preset_id("grok").is_err());
+        assert!(preset_id("no-such-agent").is_err());
+    }
 }
 
 /// 打开一次会话的结果。
@@ -113,12 +140,13 @@ impl AgentBackend {
         cwd: &Path,
         policy: PermissionPolicy,
     ) -> AcpResult<Opened> {
-        let info = self.manager.connect(engine_id).await?;
+        let preset = preset_id(engine_id)?;
+        let info = self.manager.connect(preset).await?;
         let view = self
             .manager
-            .new_session(engine_id, conversation_key, cwd.to_path_buf(), policy)
+            .new_session(preset, conversation_key, cwd.to_path_buf(), policy)
             .await?;
-        let events = self.manager.subscribe(engine_id, conversation_key).await?;
+        let events = self.manager.subscribe(preset, conversation_key).await?;
         Ok(Opened { info, view, events })
     }
 
@@ -128,11 +156,13 @@ impl AgentBackend {
         conversation_key: &str,
         text: String,
     ) -> AcpResult<()> {
-        self.manager.prompt(engine_id, conversation_key, text).await
+        let preset = preset_id(engine_id)?;
+        self.manager.prompt(preset, conversation_key, text).await
     }
 
     pub async fn cancel(&self, engine_id: &str, conversation_key: &str) -> AcpResult<()> {
-        self.manager.cancel(engine_id, conversation_key).await
+        let preset = preset_id(engine_id)?;
+        self.manager.cancel(preset, conversation_key).await
     }
 
     /// 回答权限请求。`option_id` 必须是引擎在请求里给过的那一个（空串表示拒绝）。
@@ -142,8 +172,9 @@ impl AgentBackend {
         request_id: &str,
         option_id: &str,
     ) -> AcpResult<bool> {
+        let preset = preset_id(engine_id)?;
         self.manager
-            .respond_permission(engine_id, request_id, option_id)
+            .respond_permission(preset, request_id, option_id)
             .await
     }
 
@@ -155,8 +186,9 @@ impl AgentBackend {
         option_id: &str,
         value_id: &str,
     ) -> AcpResult<Vec<Value>> {
+        let preset = preset_id(engine_id)?;
         self.manager
-            .set_config_option(engine_id, conversation_key, option_id, value_id)
+            .set_config_option(preset, conversation_key, option_id, value_id)
             .await
     }
 

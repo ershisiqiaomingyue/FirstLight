@@ -256,6 +256,50 @@ pub fn session_meta(profile: &EngineProfile) -> Option<serde_json::Value> {
     }))
 }
 
+/// 新会话该优先落到的模型候选(按优先级)，配合会话里真实的模型清单取第一个存在的。
+///
+/// 只认 Claude 的配置段，因为只有它把「用哪个模型」写在厂商配置文件里：
+/// - `ANTHROPIC_MODEL` 本身是**别名**时可以直接用；
+/// - 它是网关上的**原始模型名**时不能当 `--model` 使：CLI 只认别名和真实模型 id，
+///   拿原始名建会话会在第一句话时被网关拒(`There's an issue with the selected
+///   model`)。此时改选 `ANTHROPIC_DEFAULT_*_MODEL` 覆盖过的别名 —— 那些别名正是
+///   网关放行的入口。映射值恰好等于 `ANTHROPIC_MODEL` 的别名排最前，避免选到
+///   另一家的模型。
+pub fn model_candidates_from_env(env: &[(String, String)]) -> Vec<String> {
+    let Some(raw) = env
+        .iter()
+        .find(|(name, _)| name == "ANTHROPIC_MODEL")
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    else {
+        return Vec::new();
+    };
+    if is_model_alias(&raw) {
+        return vec![raw];
+    }
+    let mut exact: Vec<String> = Vec::new();
+    let mut others: Vec<String> = Vec::new();
+    for alias in ["opus", "sonnet", "haiku"] {
+        let key = format!("ANTHROPIC_DEFAULT_{}_MODEL", alias.to_ascii_uppercase());
+        let Some((_, mapped)) = env.iter().find(|(name, _)| *name == key) else {
+            continue;
+        };
+        if mapped.trim() == raw {
+            exact.push(alias.to_string());
+        } else {
+            others.push(alias.to_string());
+        }
+    }
+    exact.extend(others);
+    exact
+}
+
+/// CLI `--model` 认的别名(带 `[1m]` 之类的后缀也算)。
+fn is_model_alias(value: &str) -> bool {
+    let base = value.split('[').next().unwrap_or(value).trim();
+    matches!(base, "default" | "opusplan" | "opus" | "sonnet" | "haiku")
+}
+
 /// 是否是 Claude 系引擎(官方适配器或包装了 `claude` 的自定义档案)。
 ///
 /// 只影响「厂商自己留了痕迹时怎么读」(settings.json 的 env、会话文件里的
@@ -642,5 +686,47 @@ mod tests {
         let json = serde_json::to_string(&profile).unwrap();
         let back: EngineProfile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, profile);
+    }
+
+    fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn alias_declaration_is_used_as_is() {
+        let env = pairs(&[("ANTHROPIC_MODEL", "opus[1m]")]);
+        assert_eq!(model_candidates_from_env(&env), vec!["opus[1m]".to_string()]);
+    }
+
+    #[test]
+    fn raw_gateway_model_falls_back_to_mapped_alias() {
+        // balanced[1m] 是网关上的原始名，CLI 不认；opus 才是放行入口。
+        let env = pairs(&[
+            ("ANTHROPIC_MODEL", "balanced[1m]"),
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "deepseek-v4.1-flash[1m]"),
+        ]);
+        assert_eq!(model_candidates_from_env(&env), vec!["opus".to_string()]);
+    }
+
+    #[test]
+    fn mapping_matching_the_declared_model_ranks_first() {
+        let env = pairs(&[
+            ("ANTHROPIC_MODEL", "glm5.3"),
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "deepseek-v4.1-flash[1m]"),
+            ("ANTHROPIC_DEFAULT_SONNET_MODEL", "glm5.3"),
+        ]);
+        assert_eq!(
+            model_candidates_from_env(&env),
+            vec!["sonnet".to_string(), "opus".to_string()]
+        );
+    }
+
+    #[test]
+    fn unrelated_env_yields_no_candidates() {
+        let env = pairs(&[("DSH_HOME", "/tmp/x")]);
+        assert!(model_candidates_from_env(&env).is_empty());
     }
 }
