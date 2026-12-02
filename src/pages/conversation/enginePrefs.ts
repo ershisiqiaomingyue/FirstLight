@@ -53,3 +53,12 @@ export function rememberedChoices(engineId: string): Record<string, string> {
   if (!engineId) return {};
   return readAll()[engineId] ?? {};
 }
+
+/** 清掉本机记住的所有档位。Debug 自检要验「重启后还记得」，得先能回到出厂状态。 */
+export function clearChoices(): void {
+  try {
+    window.localStorage.removeItem(storageKey);
+  } catch {
+    // 删不掉也不影响这轮对话，下次切换会再覆盖一次。
+  }
+}

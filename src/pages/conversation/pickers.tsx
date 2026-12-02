@@ -44,7 +44,7 @@ export function AgentPicker({
       disabled={disabled}
       placeholder="选择智能体"
       aria-label="选择智能体"
-      className="rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
+      className="w-auto max-w-52 shrink-0 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
     />
   );
 }
@@ -94,7 +94,9 @@ export function SessionControls({
   onOptionChange: (optionId: string, value: string) => void;
 }) {
   const model = session.options.find((option) => option.kind === "model");
-  const effort = session.options.find((option) => option.kind === "thought_level");
+  // 后端把 ACP 的 `thought_level` 归成 `effort`（见 lib.rs 的 option_kind），
+  // 这里必须跟着改，否则思考强度选择器永远找不到选项。
+  const effort = session.options.find((option) => option.kind === "effort");
   const mode = session.options.find((option) => option.kind === "mode");
   if (!model && !effort && !mode) return null;
 
@@ -102,7 +104,7 @@ export function SessionControls({
   const groups = model ? modelProviders(model, engineName) : null;
 
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 shrink-0 items-center gap-1.5">
       {mode ? (
         <Select
           options={mode.choices.map((choice) => ({
@@ -116,7 +118,7 @@ export function SessionControls({
           disabled={disabled}
           aria-label={mode.name}
           placeholder={mode.name}
-          className="rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
+          className="w-auto max-w-40 shrink-0 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
         />
       ) : null}
       {groups ? (
@@ -139,7 +141,7 @@ export function SessionControls({
           disabled={disabled}
           aria-label={effort.name}
           placeholder={effort.name}
-          className="rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
+          className="w-auto max-w-40 shrink-0 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
         />
       ) : null}
     </div>

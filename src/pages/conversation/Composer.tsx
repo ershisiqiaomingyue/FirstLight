@@ -30,6 +30,7 @@ export function Composer({
   onSend,
   onStop,
   allowPick,
+  leading,
   controls,
 }: {
   value: string;
@@ -42,7 +43,9 @@ export function Composer({
   onSend: () => void;
   onStop: () => void;
   allowPick: boolean;
-  /** 智能体 / 模型 / 思考强度选择器，排在发送键左边。 */
+  /** 智能体选择器，跟「选择目录」一起排在左边：名字长短不一时右边才有余量。 */
+  leading?: ReactNode;
+  /** 模式 / 模型 / 思考强度选择器，排在发送键左边。 */
   controls?: ReactNode;
 }) {
   const composing = useRef(false);
@@ -84,16 +87,19 @@ export function Composer({
           onCompositionEnd={() => { composing.current = false; }}
         />
         <div className="mt-2 flex items-center justify-between gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            icon={<AppIcon name="plus" />}
-            aria-label="选择目录"
-            disabled={!allowPick}
-            onClick={onPick}
-            className={`${promptShape} ${promptIdle}`}
-          />
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Button
+              type="button"
+              variant="secondary"
+              icon={<AppIcon name="plus" />}
+              aria-label="选择目录"
+              disabled={!allowPick}
+              onClick={onPick}
+              className={`${promptShape} ${promptIdle} shrink-0`}
+            />
+            {leading}
+          </div>
+          <div className="flex min-w-0 shrink-0 items-center justify-end gap-1.5">
             {controls}
             <BorderBeam
               active={beams.action}

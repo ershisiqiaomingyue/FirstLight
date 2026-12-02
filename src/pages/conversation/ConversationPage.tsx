@@ -112,8 +112,8 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
     setSubmitting(true);
     setError(null);
     try {
-      const targetWorkspace = session ? undefined : workspace || await pickWorkspace();
-      if (!session && !targetWorkspace) return;
+      // 没选过目录就直接发：后端会把空工作区落到主目录，别在发送途中弹系统选择框。
+      const targetWorkspace = session ? undefined : workspace.trim() || undefined;
       const targetEngine = session?.engineId ?? engineId;
       const next = await submitTurn({
         requestId: crypto.randomUUID(),
@@ -231,6 +231,12 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
         <div className="workspace-composer">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
             {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+            {/* 引擎自己的说明（失败原因、用量行）。之前只存不显示，出错看起来像没反应。 */}
+            {session?.notice ? (
+              <p className="px-1 text-xs text-muted-foreground" role="status">
+                {session.notice}
+              </p>
+            ) : null}
             <Composer
               value={draft}
               placeholder={session ? "继续问" : "写一条消息"}
@@ -242,25 +248,25 @@ export function ConversationPage({ active, preview, beamEnabled, selectedId, onS
               allowPick={!session}
               onSend={() => void send()}
               onStop={() => void stop()}
+              leading={
+                <AgentPicker
+                  engines={engines}
+                  value={session?.engineId ?? engineId}
+                  // 会话建好之后引擎就跟着会话走：换引擎等于换会话，这一版先锁住。
+                  disabled={Boolean(session)}
+                  onChange={setEngineId}
+                />
+              }
               controls={
-                <>
-                  <AgentPicker
-                    engines={engines}
-                    value={session?.engineId ?? engineId}
-                    // 会话建好之后引擎就跟着会话走：换引擎等于换会话，这一版先锁住。
-                    disabled={Boolean(session)}
-                    onChange={setEngineId}
+                session ? (
+                  <SessionControls
+                    session={session}
+                    engineName={session.engineName}
+                    // 一轮还没跑完就换档，容易和正在进行的回复打架，先只让空闲时改。
+                    disabled={isTurnRunning(session.phase)}
+                    onOptionChange={(optionId, value) => void changeOption(optionId, value)}
                   />
-                  {session ? (
-                    <SessionControls
-                      session={session}
-                      engineName={session.engineName}
-                      // 一轮还没跑完就换档，容易和正在进行的回复打架，先只让空闲时改。
-                      disabled={isTurnRunning(session.phase)}
-                      onOptionChange={(optionId, value) => void changeOption(optionId, value)}
-                    />
-                  ) : null}
-                </>
+                ) : null
               }
             />
           </div>

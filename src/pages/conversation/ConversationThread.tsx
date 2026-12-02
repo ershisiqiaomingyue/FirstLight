@@ -3,8 +3,8 @@ import { DistortionWave } from "distortion-waves";
 import { useEffect, useRef, useState } from "react";
 import { AppIcon, Button, UICard } from "rain-ui";
 import { ThinkingOrb } from "thinking-orbs";
-import type { OrbName } from "./effects";
-import type { Session } from "./types";
+import { isTurnRunning, type OrbName } from "./effects";
+import type { ChatMessage, Session } from "./types";
 
 export function ConversationEmptyState() {
   return (
@@ -27,29 +27,43 @@ export function ConversationThread({
   onAnswer: (choice: "allow" | "deny") => void;
 }) {
   const hideLiveTool = session.phase === "tool";
+  const running = isTurnRunning(session.phase);
+  const blocks = toBlocks(session.messages, hideLiveTool);
+  const last = blocks[blocks.length - 1];
   return (
     <div className="flex flex-col gap-4">
-      {session.messages.filter((message) => message.text && !(hideLiveTool && message.kind === "tool")).map((message) => {
-        if (message.kind === "user") {
+      {blocks.map((block) => {
+        if (block.kind === "thought") {
+          // 思考过程单独成块、默认折起来，否则它和正文连成一大段，
+          // 看着像回答里混了自言自语。
           return (
-            <div key={message.id} className="flex justify-end">
+            <ThoughtBlock
+              key={block.id}
+              text={block.text}
+              running={running && block === last}
+            />
+          );
+        }
+        if (block.kind === "user") {
+          return (
+            <div key={block.id} className="flex justify-end">
               <div className="max-w-xl whitespace-pre-wrap rounded-panel bg-secondary px-3 py-2 text-sm leading-relaxed text-foreground">
-                {message.text}
+                {block.text}
               </div>
             </div>
           );
         }
-        if (message.kind === "tool") {
+        if (block.kind === "tool") {
           return (
-            <div key={message.id} className="flex items-center gap-2 text-sm text-muted-foreground">
+            <div key={block.id} className="flex items-center gap-2 text-sm text-muted-foreground">
               <AppIcon name="folder" className="size-3.5" />
-              <span>{message.text}</span>
+              <span>{block.text}</span>
             </div>
           );
         }
         return (
-          <p key={message.id} className="max-w-2xl whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-            {message.text}
+          <p key={block.id} className="max-w-2xl whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+            {block.text}
           </p>
         );
       })}
@@ -60,6 +74,51 @@ export function ConversationThread({
         </div>
       ) : null}
       {session.permission ? <PermissionCard permission={session.permission} onAnswer={onAnswer} /> : null}
+    </div>
+  );
+}
+
+/** 渲染用的块：连续的同一条思考流合并成一段，别一个 chunk 一段。 */
+interface Block {
+  kind: string;
+  id: string;
+  text: string;
+}
+
+function toBlocks(messages: ChatMessage[], hideLiveTool: boolean): Block[] {
+  const blocks: Block[] = [];
+  for (const message of messages) {
+    if (!message.text) continue;
+    if (hideLiveTool && message.kind === "tool") continue;
+    const previous = blocks[blocks.length - 1];
+    if (message.kind === "thought" && previous?.kind === "thought") {
+      previous.text += message.text;
+      continue;
+    }
+    blocks.push({ kind: message.kind, id: message.id, text: message.text });
+  }
+  return blocks;
+}
+
+function ThoughtBlock({ text, running }: { text: string; running: boolean }) {
+  // 跑到一半时先展开，让用户看得见引擎在想什么；跑完了收起主动权交给用户。
+  const [open, setOpen] = useState(running);
+  return (
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="inline-flex w-fit items-center gap-1 rounded-full text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <AppIcon name={open ? "chevron-down" : "chevron-right"} className="size-3" aria-hidden="true" />
+        {running ? "正在思考" : "思考过程"}
+      </button>
+      {open ? (
+        <p className="max-w-2xl whitespace-pre-wrap border-l border-border pl-3 text-xs leading-relaxed text-muted-foreground">
+          {text}
+        </p>
+      ) : null}
     </div>
   );
 }

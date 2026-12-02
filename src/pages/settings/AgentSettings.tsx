@@ -13,10 +13,11 @@ const statusLabel: Record<Engine["status"], string> = {
   unsupported: "仅 CLI",
 };
 
+// 按钮上写动作，不写名词：「安装方式」看着像标签，点下去才知道只是给一句提示。
 const installLabel: Record<string, string> = {
   global: "全局安装",
-  npx: "临时安装",
-  manual: "安装方式",
+  npx: "npx 安装",
+  manual: "如何安装",
 };
 
 /**
@@ -163,17 +164,22 @@ function EngineRow({
 
   return (
     <div className="rounded-panel border border-border px-3 py-2.5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex items-start justify-between gap-6">
+        <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <p className="truncate text-sm font-medium">{engine.name}</p>
             <span className="shrink-0 text-xs text-muted-foreground">
               {engine.status === "ready" ? engine.vendor : statusLabel[engine.status]}
             </span>
           </div>
+          {/* 路径一长就被截断，鼠标停一下能看到全的，免得用户去猜装在哪。 */}
           <div className="mt-1 flex flex-col gap-0.5 text-[11px] leading-relaxed text-muted-foreground">
-            <span className="truncate">CLI · {engine.cliPath ?? "未检测到"}</span>
-            <span className="truncate">应用 · {engine.appPath ?? "未检测到"}</span>
+            <span className="truncate" title={engine.cliPath ?? undefined}>
+              CLI · {engine.cliPath ?? "未检测到"}
+            </span>
+            <span className="truncate" title={engine.appPath ?? undefined}>
+              应用 · {engine.appPath ?? "未检测到"}
+            </span>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -186,9 +192,10 @@ function EngineRow({
               aria-label={`${engine.name} 使用方式`}
               className="w-24 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
             />
-          ) : (
+          ) : engine.status === "ready" ? (
+            // 没装的时候「仅 CLI」和「未安装」说的是同一件事，同时出现只是噪音。
             <span className="text-xs text-muted-foreground">仅 CLI</span>
-          )}
+          ) : null}
           {engine.status === "missing" ? (
             <Button variant="secondary" size="sm" disabled={disabled} onClick={onInstall}>
               {busy ? "安装中" : installLabel[engine.installKind] ?? "安装"}

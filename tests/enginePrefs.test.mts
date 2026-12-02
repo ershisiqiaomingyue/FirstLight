@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "window", {
   },
 });
 
-const { rememberedChoices, rememberChoice } = await import(
+const { clearChoices, rememberedChoices, rememberChoice } = await import(
   "../src/pages/conversation/enginePrefs.ts"
 );
 
@@ -61,4 +61,16 @@ test("corrupt or wrongly shaped storage falls back to nothing remembered", () =>
   );
   assert.deepEqual(rememberedChoices("claude-acp"), {});
   assert.deepEqual(rememberedChoices("dsh"), { mode: "plan" });
+});
+
+test("clearing forgets every engine and lets a new choice start fresh", () => {
+  store.clear();
+  rememberChoice("claude-acp", "model", "opus");
+  rememberChoice("dsh", "reasoning_effort", "high");
+  clearChoices();
+  assert.deepEqual(rememberedChoices("claude-acp"), {});
+  assert.deepEqual(rememberedChoices("dsh"), {});
+  // 清完之后再选一次照样能存，不是把写入也一起废掉。
+  rememberChoice("dsh", "model", "deepseek-v4-flash");
+  assert.deepEqual(rememberedChoices("dsh"), { model: "deepseek-v4-flash" });
 });

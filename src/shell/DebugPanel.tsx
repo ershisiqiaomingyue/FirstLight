@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AppIcon, Button, UICheckbox } from "rain-ui";
 import { debugHandshake, loadSnapshot, refreshAgents } from "../pages/conversation/api";
+import { clearChoices, rememberedChoices } from "../pages/conversation/enginePrefs";
 import { agentMode, chatEngines } from "../pages/settings/agentMode";
 
 /**
@@ -104,10 +105,63 @@ export function DebugPanel({
     });
   }
 
+  /**
+   * 自检四：上次选的模型 / 思考强度还记不记得。
+   *
+   * 换智能体再换回来、隔天重开应用，都该是上次那套档位。这里只读不写，
+   * 看的就是 localStorage 里实际存了什么。
+   */
+  function inspectPrefs() {
+    return run("档位记忆", async () => {
+      const snapshot = await loadSnapshot();
+      const remembered = snapshot.engines
+        .map((engine) => ({ engine, choices: rememberedChoices(engine.id) }))
+        .filter((item) => Object.keys(item.choices).length > 0);
+      if (remembered.length === 0) return ["还没记住任何档位：在对话页切一次模型或思考强度就会记下"];
+      return remembered.map(
+        ({ engine, choices }) =>
+          `${engine.name}：${Object.entries(choices)
+            .map(([optionId, value]) => `${optionId} = ${value}`)
+            .join(" · ")}`,
+      );
+    });
+  }
+
+  /** 自检五：清空档位记忆，用来复现「新机器第一次打开」的样子。 */
+  function forgetPrefs() {
+    return run("清除档位", async () => {
+      clearChoices();
+      return ["已清空 firstlight.engine-prefs，下次新会话回到引擎默认档"];
+    });
+  }
+
+  /**
+   * 自检六：缺的智能体各自怎么装。
+   *
+   * 只打印安装计划，不真的下载 —— 装一个包会占几分钟，不该藏在自检按钮后面。
+   */
+  function installPlan() {
+    return run("安装清单", async () => {
+      const snapshot = await refreshAgents();
+      const missing = snapshot.engines.filter((engine) => engine.status === "missing");
+      if (missing.length === 0) return ["本机目录里的智能体都装好了"];
+      return missing.map((engine) => {
+        const how =
+          engine.installKind === "npx" ? "npx 临时安装" : engine.installKind === "global" ? "全局安装" : "手动安装";
+        const hint = engine.installHint ? ` · ${engine.installHint}` : "";
+        const where = engine.installUrl ? ` · ${engine.installUrl}` : "";
+        return `${engine.name}：${how}${hint}${where}`;
+      });
+    });
+  }
+
   const measures = [
-    { label: "探测本机智能体", run: probeAgents },
+    { label: "探测智能体", run: probeAgents },
     { label: "握手自检", run: handshake },
     { label: "会话控件", run: inspectControls },
+    { label: "档位记忆", run: inspectPrefs },
+    { label: "安装清单", run: installPlan },
+    { label: "清除档位", run: forgetPrefs },
   ];
 
   return (
