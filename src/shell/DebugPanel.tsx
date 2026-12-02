@@ -143,13 +143,19 @@ export function DebugPanel({
   function installPlan() {
     return run("安装清单", async () => {
       const snapshot = await refreshAgents();
-      const missing = snapshot.engines.filter((engine) => engine.status === "missing");
-      if (missing.length === 0) return ["本机目录里的智能体都装好了"];
-      return missing.map((engine) => {
+      // 不能只看 missing：没有对话通道的引擎一律是 unsupported，按旧写法它们
+      // 会被当成「装好了」，而这几个恰恰是本机还没装的。
+      const pending = snapshot.engines.filter((engine) => engine.status !== "ready");
+      if (pending.length === 0) return ["本机目录里的智能体都装好了"];
+      return pending.map((engine) => {
+        const path = engine.cliPath ?? engine.appPath;
+        // 已经在本机、只是没有对话通道的，不该再让人装一遍。
+        if (path && !engine.supportsChat) {
+          return `${engine.name}：已在本机（${path}），本应用只接了 CLI/应用`;
+        }
         const how = engine.installKind === "npm" ? "npm 一键安装" : "手动安装";
         const hint = engine.installHint ? ` · ${engine.installHint}` : "";
-        const where = engine.installUrl ? ` · ${engine.installUrl}` : "";
-        return `${engine.name}：${how}${hint}${where}`;
+        return `${engine.name}：${how}${hint}`;
       });
     });
   }
