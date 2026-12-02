@@ -1,0 +1,118 @@
+import { BorderBeam } from "border-beam";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { AppIcon, Button, Textarea } from "rain-ui";
+import { isTurnRunning, promptBeams } from "./effects";
+
+const promptShape = "rounded-full border-transparent shadow-none";
+const promptIdle = "bg-secondary text-secondary-foreground";
+
+function useReducedMotion() {
+  const query = "(prefers-reduced-motion: reduce)";
+  const [reduced, setReduced] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const preference = window.matchMedia(query);
+    const update = () => setReduced(preference.matches);
+    preference.addEventListener("change", update);
+    update();
+    return () => preference.removeEventListener("change", update);
+  }, []);
+  return reduced;
+}
+
+export function Composer({
+  value,
+  placeholder,
+  canSend,
+  beamEnabled,
+  phase,
+  onChange,
+  onPick,
+  onSend,
+  onStop,
+  allowPick,
+}: {
+  value: string;
+  placeholder: string;
+  canSend: boolean;
+  beamEnabled: boolean;
+  phase: string | undefined;
+  onChange: (value: string) => void;
+  onPick: () => void;
+  onSend: () => void;
+  onStop: () => void;
+  allowPick: boolean;
+}) {
+  const composing = useRef(false);
+  const busy = phase !== undefined && isTurnRunning(phase);
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
+
+  const reducedMotion = useReducedMotion();
+  const beams = promptBeams(phase, canSend, reducedMotion || !beamEnabled);
+  const actionLabel = phase === "cancelling" ? "正在停止" : busy ? "停止" : "发送";
+  return (
+    <BorderBeam
+      active={beams.composer}
+      theme="dark"
+      strength={0.65}
+      borderRadius={28}
+      className="mx-auto w-full"
+      data-prompt-beam="composer"
+    >
+      <form
+        className="prompt-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && canSend) onSend();
+        }}
+      >
+        <Textarea
+          value={value}
+          placeholder={placeholder}
+          aria-label="消息"
+          className="composer-input resize-none border-0 bg-transparent px-0 py-1 text-sm text-foreground shadow-none focus-visible:shadow-none"
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; }}
+        />
+        <div className="mt-2 flex items-center justify-between">
+          <Button
+            type="button"
+            variant="secondary"
+            icon={<AppIcon name="plus" />}
+            aria-label="选择目录"
+            disabled={!allowPick}
+            onClick={onPick}
+            className={`${promptShape} ${promptIdle}`}
+          />
+          <BorderBeam
+            active={beams.action}
+            size="sm"
+            theme="dark"
+            strength={0.85}
+            borderRadius={16}
+            className="inline-flex size-8 shrink-0"
+            data-prompt-beam="action"
+          >
+            <Button
+              type={busy ? "button" : "submit"}
+              variant="secondary"
+              size="icon"
+              icon={<AppIcon name={busy ? "square-fill" : "send"} className="size-4" aria-hidden="true" />}
+              aria-label={actionLabel}
+              title={actionLabel}
+              disabled={busy ? phase === "cancelling" : !canSend}
+              onClick={busy ? onStop : undefined}
+              className={!busy && canSend ? "prompt-action prompt-action-ready" : "prompt-action"}
+            />
+          </BorderBeam>
+        </div>
+      </form>
+    </BorderBeam>
+  );
+}

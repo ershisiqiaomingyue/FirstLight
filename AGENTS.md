@@ -1,0 +1,28 @@
+# FirstLight 协作规则
+
+- 使用简体中文沟通。代码、命令、路径、错误和专有名词保留原文。
+- 修改前读取 [PLAN.md](PLAN.md) 的下一步及相关源码。每个文件改完后运行对应检查，将实际结果记入 PLAN.md。汇报时说明改动和验证。
+- 前端改动先读 [design.md](design.md)。通用组件和图标优先从 `rain-ui` 导入，组件组合和产品交互放在 FirstLight。
+- 页面代码放在 `src/pages/<页面名>/`。页面专属组件、样式、类型和调用接口就近放置。跨页面的菜单、导航和窗口框架放在 `src/shell/`，`src/App.tsx` 负责组装和页面切换。
+- 对照 Orca 对话侧栏时，源码在项目根目录的 `tmp/orca`。参考提交、入口文件和素材许可记在 [design.md](design.md)。
+- Rain UI 缺少通用组件时，优先查 shadcn/ui 对应的组件与组合方式，评估补入 Rain UI。有 shadcn 技能时结合 Rain UI 自己的 `components.json` 使用，按当前实际依赖和接口落地。[官方技能](https://ui.shadcn.com/docs/skills)
+- 主题颜色优先使用 Rain UI 的语义 token。FirstLight 专属状态在 `src/styles/rain.css` 集中定义派生 token，组件通过变量或语义类消费。
+- 改交互样式时检查默认、hover、键盘焦点和禁用状态。涉及发送或停止时也检查正文、运行以及系统减少动态效果设置。
+
+## UI/UX 设计
+
+### 项目基础
+
+- FirstLight 的常规图标使用 Rain UI 的 `AppIcon`。按钮、文本框、对话框、菜单、选择器、悬浮层和通知先查 Rain UI 已导出的控件。通用能力缺口按前文的 shadcn/ui 上游流程处理。
+- 页面布局、颜色与交互状态以 [design.md](design.md) 和项目主题 token 为准。设计技能用于解决任务中的设计问题，其建议通过现有组件和 token 落地。全局主题调整先写入设计规范。
+
+### 按设计问题选技能
+
+| 设计任务 | 调用 |
+|---|---|
+| 当前对话页需要精修层级、密度、留白或控件一致性 | 使用本机 `unslop`。先看页面实际效果，再调整相关布局、样式或文案 |
+| 新页面缺少布局或视觉方向 | 使用 `design-taste-frontend`（Taste Skill）探索版式、视觉层级和参考。把适合桌面应用的方案落实到 FirstLight 的控件与 token。[上游](https://github.com/Leonxlnx/taste-skill) |
+| 需要专项审阅可读性、状态一致性或可访问性 | 使用 `impeccable`，围绕真实页面做设计审阅。日常小改按 design.md 验收。[上游](https://github.com/pbakaus/impeccable) |
+| 调整对话页现有光效、思考指示或状态动效 | 使用本机 `libraries-dev`，先读对应参考，按会话状态和系统减少动态效果设置接入 |
+
+每次选择能解决当前问题的技能，先读它的 `SKILL.md`。技能不可用时，按项目规范和现有工具完成设计。界面改动用当前可用的浏览器工具核对真实页面，重点验证改动涉及的交互状态、键盘操作和布局，并把结果记入 PLAN.md。

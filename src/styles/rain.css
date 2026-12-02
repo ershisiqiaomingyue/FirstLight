@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --desktop-rail: hsl(var(--background));
+    --desktop-content-surface: color-mix(in srgb, hsl(var(--secondary)) 26%, var(--desktop-rail));
+    --desktop-selection: hsl(var(--secondary));
+    --bot-menu-surface: color-mix(in srgb, hsl(var(--popover)) 50%, var(--desktop-selection));
+    --bot-menu-highlight: var(--desktop-selection);
+    --bot-menu-switch-off: color-mix(in srgb, hsl(var(--border)) 66%, hsl(var(--muted-foreground)));
+    --bot-menu-switch-on: hsl(var(--primary));
+    --composer-surface: color-mix(in srgb, hsl(var(--secondary)) 57%, var(--desktop-content-surface));
+    --composer-glass: color-mix(in srgb, var(--composer-surface) 82%, transparent);
+    --composer-edge: color-mix(in srgb, hsl(var(--foreground)) 12%, transparent);
+    --composer-sheen: color-mix(in srgb, hsl(var(--foreground)) 5%, transparent);
+    --composer-action-surface: hsl(var(--secondary));
+    --composer-action-foreground: hsl(var(--secondary-foreground));
+    --composer-action-border: hsl(var(--border));
+    --composer-action-ready-surface: color-mix(in srgb, var(--composer-action-surface) 94%, var(--composer-action-foreground));
+    --composer-action-hover-surface: color-mix(in srgb, var(--composer-action-ready-surface) 92%, var(--composer-action-foreground));
+    --composer-action-ready-border: color-mix(in srgb, var(--composer-action-border) 80%, var(--composer-action-foreground));
+    --composer-action-disabled-foreground: hsl(var(--muted-foreground));
+    --composer-action-focus: hsl(var(--ring));
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+  }
+
+  * {
+    @apply border-border;
+  }
+}

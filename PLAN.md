@@ -1,0 +1,122 @@
+# FirstLight 工作计划
+
+下一步：实施 M0，验证可与当前共享库共存的 ACP 修订，运行 mock 引擎集成测试，再开始 FirstLight 对话壳。
+
+## 进度
+- 新建 PLAN.md，运行 `rg -n 下一步 PLAN.md`，已定位当前任务。
+- 新增对话页需求设计，运行 `rg -n`，已定位 7 节、CHAT-01 至 CHAT-08 和 M0 至 M3。
+- 新增 GLOSSARY.md，运行 rg 检查术语条目，9 项通过。
+- 补齐首发回执查询、发送并发约束和页面状态示例。运行 rg，定位接口、用例 11 和验收映射。
+- 已跑 PowerShell 文档校验，需求 8/8、验收映射 11/11、本地链接 2/2。已核对 ACP 分支的三份 crate 清单及模拟引擎测试入口。本轮验收对象是设计文档。
+- 更新 effects 测试覆盖输入框与圆形按钮的 Beam 状态。npm test 首次运行失败，promptBeams 尚未导出。
+- 在 effects.ts 接入 Beam 状态，npm test 通过 3 项。
+- ConversationPage.tsx 接入输入框与圆形发送或停止按钮，npm run build 通过。
+- rain.css 完成深色圆形按钮和键盘焦点样式，npm run build 通过。
+- Chrome 无头浏览器通过 7 项页面检查，覆盖尺寸、发送、停止和减少动态效果。
+- 将发送和停止按钮尺寸对齐 Rain UI 左侧加号，rg 确认 size-8、16px 光效半径和 size-4 图标。
+- 清除 rain.css 的旧 52px 尺寸，npm run build 通过，npm test 通过 3 项。
+- Chrome 实测左侧加号与右侧操作按钮均为 32×32 CSS px。
+- ConversationPage.tsx 允许有正文时启动发送。首次缺工作区打开目录选择器，取消保留草稿，点击与 Enter 共用提交路径。npm test 通过 3 项。
+- 更新验收断言，有正文时输入框和发送按钮同时点亮。实现前 npm test 在 composer=false 处失败。
+- effects.ts 在正文可提交时同时开启输入框和发送按钮的官方光效。npm test 通过 3 项。
+- rain.css 增加有正文时的静态对比样式，关闭动效时仍可辨认。npm run build 通过。
+- Chrome 使用模拟 Tauri 接口通过 5 项页面检查，覆盖空白、有正文、取消目录选择及 Enter 选目录后提交。
+- rain.css 用 Rain UI 语义颜色派生输入区及按钮状态 token，npm run build 通过。
+- ConversationPage.tsx 改用 Rain UI Button，并将输入区背景接到主题 token，npm run build 通过。
+- 新增 AGENTS.md，rg 定位到组件来源、shadcn 技能和主题规则。
+- 新增 design.md，记录组件来源、状态对照和主题 token。PowerShell 校验两份规范文档的本地链接通过。
+- Chrome 已验证 32px Rain UI Button、空白禁用、可发送与 hover 底色不同、键盘焦点描边可见。
+- AGENTS.md 登记 17 项 UI/UX 项目和调用流程，PowerShell 校验名称、顺序和上游链接格式 17/17，本地文件 3/3。
+- 按本机可读技能和 Rain UI 实际导出精简 AGENTS.md。已校验 Rain UI 导出 6/6、本机技能 2/2，Taste 与 Impeccable 仅按需候选。
+- 安装 Taste Skill 到用户级技能目录，已核实 design-taste-frontend 的 SKILL.md 和 scripts/gate.mjs。
+- 安装 Impeccable 到用户级技能目录，已核实 SKILL.md、Windows 启动器及审阅指南。
+- AGENTS.md 更新为两项已安装的实际技能名，rg 确认入口匹配。
+- design.md 记录桌面导航、自绘菜单栏和悬浮磨砂输入框。rg 验证对应章节。
+- 新建 DesktopChrome.tsx，自绘顶部菜单及窗口操作，抽出主页、产物和学习导航。tsc 通过。
+- ConversationPage.tsx 接入桌面框架，按目录归组历史，连接导航占位页与悬浮输入区。tsc 通过。
+- rain.css 实现三列无分割线布局、玻璃表面 token 和浮动输入区，npm run build 通过。
+- tauri.conf.json 设置主窗口使用自绘框架。PowerShell JSON 校验 decorations=false。
+- capabilities/default.json 增加自绘主窗操作权限，4 项经桌面 schema 核实。
+- DesktopChrome.tsx 改成纯图标导航，保留名称和悬停提示，tsc 通过。
+- rain.css 将导航栏收窄到 48px、图标按钮统一为 36px，输入框玻璃面增加柔和反光。npm run build 通过。
+- DesktopChrome.tsx 将 Rain UI 头像固定在导航最底部，并接入本机用户弹层。tsc 通过。
+- design.md 补充 48px 图标栏和左下角头像定位，rg 验证通过。
+- Chrome 模拟 Tauri 桥接通过 14 项检查，含 48px 图标栏、头像弹层、860×560 布局、菜单与发送停止。cargo check --locked 已通过。
+- DPI 感知的 Win32 几何检查确认主窗口顶部与客户区对齐。最终 npm 构建和 3 项单测通过。
+- rain.css 仅降低输入框及其垂直留白，rg 核实最大宽度仍为 640px。
+- DesktopChrome.tsx 将默认头像背景设为透明，保留 Rain UI 按钮的 hover 反馈。npm run build 通过。
+- 浏览器定位 Rain UI Textarea 的 72px 默认最小高度，输入框覆盖为可容纳两行的 48px 文本区。npm run build 通过。
+- Chrome 实测输入框宽度保持 640px、高度低于 125px，头像常态透明且 hover 底色可见。
+- design.md 记录共享右侧卡片、Bot Avatar 和头像设置，rg 定位通过。
+- DesktopChrome.tsx 恢复头像菜单的设置入口，选择后关闭弹层并切换页面，tsc 通过。
+- ConversationPage.tsx 改成单一右侧主区，恢复 Bot Avatar 并连接可持久化的光效设置。tsc 通过。
+- rain.css 设置共享卡片左上、左下两角，右侧保持直边。npm run build 通过。
+- ConversationPage.tsx 删除空状态目录和引擎控件，保留输入框目录入口和首次发送选目录。npm run build 通过。
+- Chrome 通过共享卡片、头像设置、光效开关及首次发送验证。3 项单测通过。
+- 浏览器原布局包含关系断言失败。ConversationPage.tsx 增加共享卡片，包住 Bot／项目侧栏与主区。tsc 通过。
+- rain.css 将圆角、裁切和背景移到共享内容卡片，两个内部分区共用一个表面。npm run build 通过。
+- design.md 修正内容卡片边界。Chrome 复测包含关系、外圆角、透明分区、四个页面复用和窄窗布局通过，3 项单测通过。
+- ConversationPage.tsx 移除侧栏的新建对话按钮，并标记当前页面供分割线使用。tsc 通过。
+- rain.css 给对话主区增加上下留白的 1px 分割线，清理侧栏旧按钮样式。npm run build 通过。
+- design.md 补充对话分割线和新建入口。Chrome 已确认分割线尺寸、侧栏删除及文件菜单可新建对话。
+- 新增 WorkspaceSidebar.tsx，复用 Rain UI 搜索和图标，提供可筛选 Bot 与项目预览，tsc 通过。
+- DesktopChrome.tsx 在窗口操作按钮左侧加入 Rain UI Debug 勾选框，rg 核对受控回调与可访问名称。
+- ConversationPage.tsx 接入新侧栏和 Debug 状态，启用时回到主页，保留真实会话。tsc 通过。
+- rain.css 完成 Debug 横排、搜索、Bot 行和项目树样式，并将 Bot／项目限定在主页，其他页面占满卡片。npm run build 通过。
+- design.md 明确主页独有侧栏、其他页面全宽，以及 Debug 模拟规则。rg 定位通过。
+- Chrome 验证 Debug 勾选和筛选、模拟 Bot 选中、保留真实历史，产物／学习／设置均使用卡片全宽。
+- 对照 Android-Toolkit ChatDebugPicker，DesktopChrome.tsx 将预览勾选移动到 Debug 按钮打开的组件调试浮窗。tsc 通过。
+- 从 Orca 857de27 引用 5 张侧栏头像素材并附原始 MIT 许可，6 个文件哈希校验通过。
+- Orca 参考检出移到项目 tmp/orca，git 核实 857de27 与忽略规则。
+- WorkspaceSidebar.tsx 对照 Orca 使用相同 Bot 头像样例，加入叠放群头像、时间、箭头和层级。tsc 通过。
+- rain.css 按 Orca 调整预览侧栏配色、48px 行、叠放头像、时间和项目树。npm run build 通过。
+- AGENTS.md 记录 Orca 稳定相对路径，git 核实参考检出可用。
+- design.md 记录 Debug 浮窗行为和 Orca 参考提交及素材许可，rg 与许可文件路径校验通过。
+- Chrome 验证 Debug 浮窗两步开启、7 行头像渲染、关闭浮窗保留预览、搜索聚焦及取消勾选恢复真实历史。3 项单测通过。
+- 截图发现长 Bot 名称撑宽预览列，已限制网格内在尺寸，npm run build 通过。
+- Chrome 复测 1120px 和 860px 侧栏各行都在边界内，时间与箭头未被截断。
+- 浏览器旧菜单右向展开断言失败。新增 BotSidebarMenus.tsx，复用 Rain UI 向右弹层、二级菜单、单选和勾选项，tsc 通过。
+- WorkspaceSidebar.tsx 接通模拟排序、过滤、新建 Bot／群组，tsc 通过。
+- rain.css 让对话侧栏与主区共享卡片底色，菜单、开关和选中态继承 Rain UI 语义色。npm run build 通过。
+- design.md 补充右向菜单和共用底色。Chrome 验证主菜单与二级菜单右向展开、暂停和休眠筛选、改序、从空白添加模拟 Bot；3 项单测通过。
+- WorkspaceSidebar.tsx 改为项目直接包含对话，Agent 使用 Rain UI ProviderLogo，删除分支和插头。rg 定位新入口。
+- ConversationPage.tsx 将项目加号接入现有目录选择器，目录立即进入项目列表并成为新对话工作区。tsc 通过。
+- rain.css 处理项目二级对话的标题与 Agent 两行样式，移除分支专属样式。npm run build 通过。
+- design.md 记录项目加号和 Agent 图标约定。Chrome 复测通过：项目直属对话、Codex 品牌标、打开空目录后用该目录发送；旧布局断言曾失败。
+- DesktopChrome.tsx 在头像 Popover 内打开设置，加入返回按钮和 Rain UI Switch。rg 已定位接线。
+- ConversationPage.tsx 将光效设置接到头像浮窗，保留本机持久化。npm run build 通过。
+- 新建 SettingsDialog.tsx，用 Rain UI Dialog 搭建居中大设置卡和双栏布局。tsc 通过。
+- DesktopChrome.tsx 头像菜单打开居中设置 Dialog，关闭后焦点回到头像。npm run build 通过。
+- design.md 记录居中设置浮窗。Chrome 通过标准和最小窗口居中、即时设置保存、Esc 关闭及原页和焦点恢复检查。
+- 移动 src/conversation/api.ts 到 src/pages/conversation/api.ts，Test-Path 验证通过。
+- 移动 src/conversation/BotSidebarMenus.tsx 到 src/pages/conversation/sidebar/BotSidebarMenus.tsx，Test-Path 验证通过。
+- 移动 src/conversation/ConversationPage.tsx 到 src/pages/conversation/ConversationPage.tsx，Test-Path 验证通过。
+- 移动 src/conversation/effects.ts 到 src/pages/conversation/effects.ts，Test-Path 验证通过。
+- 移动 src/conversation/types.ts 到 src/pages/conversation/types.ts，Test-Path 验证通过。
+- 移动 src/conversation/WorkspaceSidebar.tsx 到 src/pages/conversation/sidebar/WorkspaceSidebar.tsx，Test-Path 验证通过。
+- 移动 src/DesktopChrome.tsx 到 src/shell/DesktopChrome.tsx，Test-Path 验证通过。
+- 移动 src/SettingsDialog.tsx 到 src/pages/settings/SettingsDialog.tsx，Test-Path 验证通过。
+
+- src/pages/conversation/Composer.tsx 提取输入、键盘与光效组件，已核对写入内容。
+- src/pages/conversation/ConversationThread.tsx 提取消息、空状态及授权卡片，已核对写入内容。
+- src/pages/conversation/effects.ts 集中回合运行状态逻辑，已核对写入内容。
+- src/pages/conversation/sidebar/WorkspaceSidebar.tsx 更新侧栏与资产相对路径，已核对写入内容。
+- src/shell/DesktopChrome.tsx 连接独立设置目录，已核对写入内容。
+- ConversationPage.tsx 保留对话与项目状态，应用壳与其他页面从入口分离，已核对写入内容。
+- tests/effects.test.mts 完成页面目录接线，rg 核对通过。
+- src/pages/artifacts/ArtifactsPage.tsx 完成页面目录接线，rg 核对通过。
+- src/main.tsx 完成页面目录接线，rg 核对通过。
+- src/App.tsx 完成页面目录接线，rg 核对通过。
+- src/pages/learn/LearnPage.tsx 完成页面目录接线，rg 核对通过。
+
+- src/shell/desktop.css 归档桌面壳与共用空状态样式，文件写入校验通过。
+- src/pages/conversation/sidebar/sidebar.css 归档项目和 Bot 侧栏样式，文件写入校验通过。
+- src/pages/conversation/conversation.css 归档对话布局及输入框样式，文件写入校验通过。
+- src/styles/rain.css 只保留全局样式入口和共享主题 token，文件写入校验通过。
+- AGENTS.md 补充页面目录、页面专属模块与应用壳放置规则，rg 核对新目录。
+- npm run build 和 3 项单测通过。Chrome 验证独立页面切换、草稿、发送停止、设置、Debug 素材和最小窗口布局。
+- 使用非递归空目录清理，确认 src/conversation 已移除且无旧路径引用。
+- 宽屏浏览器检查复现主页侧栏宽度 0。sidebar.css 移除拆分时残留的全局 display:none 与桌面导航规则，rg 确认侧栏只剩一处基础定义。
+- desktop.css 收回全局导航样式并解除主区布局对页面类型的限制，rg 校验通过。
+- conversation.css 显式指定侧栏和对话区各自的网格区域，npm run build 通过。
+- Chrome 针对复现问题实测 1560px／DPR2 和 860px，侧栏可见、聊天列占剩余宽度、输入框和头像与聊天列对齐；切页后布局正常。
