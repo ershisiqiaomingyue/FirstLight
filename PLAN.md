@@ -191,3 +191,28 @@
 - 「思考过程」折叠块第一次拿到真数据：Claude 收到「先在心里把 37 乘 89 算一遍，再只回一个数字」，正文里先出现可展开的「思考过程」，内容是它自己的推理（`37 × 89 = 3293. Let me verify: 37 × 90 = 3330, minus 37 = 3293. Yes.`），下面才是 `3293`。截图 tmp/probe/shots/thought-block.png。这条以前只验证过「思考消息不会被画成正文」，现在连折叠块本身也看到了。
 - 顺带确认控件是按引擎自己报的选项长出来的，不是写死的：同一条会话里 claude 显示「Default（模式）+ Opus（模型）」、opencode 显示「Session Mode + OpenCode/Big Pickle」，而 dsh 才有思考强度。claude-code-acp 的 `session/new` 只回 `model`（5 档：default / opus / opus[1m] / haiku / balanced[1m]）和 `mode`（5 档），本来就没有思考强度——所以「claude 上没有强度选择器」是对的，不是缺陷；强度切换的实测证据在 dsh（`reasoning_effort` off/low/high/max）。这条要写进交付说明，免得早上被当成漏做。
 - 顺带值得记一笔：claude 的模型列表里仍有 `balanced[1m]`，也就是上一轮实测 `[claude-code:unrecognized_model]` 的那个别名。现在 `apply_declared_model` 会跳过它挑一个网关真认的别名，会话起来就是 `opus`，所以列表里留着它不再致命；但这是 Rust 侧兜住的，不是模型列表干净了。
+## 收孤儿：启动超时之后引擎进程必须真的死掉（2026-12-03 清晨）
+
+- 先证伪再修：新增 `startup_timeout_reaps_the_engine_process`（mock 引擎在 `initialize` 前挂住，`MOCK_ACP_HANG=1` 把自己的 pid 写进 `MOCK_ACP_PID_FILE`，`startup_timeout_secs = 2`）。第一版只 `shared.shutdown.cancel()`，断言直接炸：`超时之后引擎进程 42844 还活着:重试几次就会攒下一串孤儿`。
+- 根因在 SDK 里查清：`ClientBuilder::connect_with` 返回的是**一个** task-local future（`jsonrpc.rs` 全程没有 `tokio::spawn` / `JoinHandle` / `abort`），handler、runner、传输驱动和 `AcpAgent::spawn_connection()` 建好的 `ChildGuard` 全被它一家轮询；`ChildGuard` 只在 `Drop` 时杀进程。所以超时的时候任务还停在 `connect_with` 里，`shutdown.cancelled()` 那一行根本轮不到执行 —— 取消信号发给了个还在原地等的人。
+- 修法：超时分支补上 `task.abort()` 再 `let _ = task.await;`。只 abort 不 await 不够——`#[tokio::test]` 默认单线程运行时，abort 只是登记，任务要等下一次调度才被 drop，断言先跑就是「进程还活着」的假阳性，于是测试辅助函数也从阻塞 `thread::sleep` 换成 `tokio::time::sleep`（注释写明为什么）。
+- `EngineProfile` 新增 `startup_timeout_secs: Option<u64>`：留空按启动方式给默认（本地 CLI 30s、`npx` 180s），慢网络可放宽；`serde(default)` 保证老 `engines.json` 照读。
+- 结果：`cargo test --manifest-path crates\Cargo.toml` → acp-core 33 + 集成 6 + agent-catalog 9 全绿，无警告；`cargo check --manifest-path src-tauri\Cargo.toml` 通过。
+- 顺手把没用上的 `resume_only_profile()` 变成一条真测试 `resume_only_engine_restores_through_session_resume`：`MOCK_ACP_LOAD=0` 复现 DSH「只报 `session/resume`、不报 `loadSession`」的形状，验证 a) 活着的会话恢复只读缓存、不再打扰引擎（DSH 会回 `session is already active`）；b) 换会话键恢复时真的发 `session/resume` 且回带的 `configOptions` 一个不丢。
+- 未解决的 Windows 缺口（记着，不是忘了）：`ChildGuard` 在 Windows 上只 `kill()` 直接子进程，而 npm 装的 CLI 是 `*.cmd → cmd.exe → node` 三层，杀掉 `cmd.exe` 会留下 `node.exe`。彻底收干净要么拿子进程 pid 做 `taskkill /T /F`，要么给应用进程挂 JobObject（`KILL_ON_JOB_CLOSE`，顺带解决「应用崩了引擎还挂着」）。两条都要动 SDK 拿不到的 pid 或引入 Win32 调用，不在今晚硬塞。
+- CDP 调试端口（`--remote-debugging-port=9222`）继续只放在 `tmp/probe/tauri.cdp.json`，不写进 `src-tauri/tauri.conf.json`：打包产物不该开着一个本地调试口。
+
+## 动作，不是文案：模型弹层的「思考强度」入口跟着引擎走（2026-12-03 清晨）
+
+- `pickers.tsx::modelProviders` 原来给每个模型写死 `supportsReasoning: true`。Rain UI 的守卫是三条件（`supportsReasoning && onReasoningLevelChange && reasoningOptions.length > 1`），所以 claude / opencode 眼下并没有真多出一个按不动的按钮——但这属于「靠别人兜住」的写法，哪天 picker 少一个条件就会露出「固定思考模式」这种假状态。
+- 改成 `supportsReasoning = effortOptions.length > 0`，与同一段里的 `onReasoningLevelChange={effort ? … : undefined}` 同源。对 dsh 是无差别的（有 effort 就为 true），对 claude / opencode 则如实为 false。
+- 真窗口验证（`tmp/probe/check-reasoning-trigger.js`）：Claude 会话里打开模型弹层，`[aria-label^="选择思考强度"]` 命中 0 个，弹层里的模型是 Default (recommended) / Opus / Opus (1M context) / Haiku / balanced[1m]，Esc 可关。
+- 改完再跑一遍端到端回归（`tmp/probe/verify-claude-regression.js`）：发出「第一行写 ok，第二行写 4 加 5 的结果。不要别的话。」→ 回 `ok` / `9`，控件只剩「模式」和「选择模型，当前 Opus」，`发送` 恢复可用（引擎回到 idle）。截图 tmp/probe/shots/claude-regression.png。
+- `npx tsc --noEmit` 通过、`npm test` 8 passed。
+
+## 早上待办（按值排序）
+
+1. 修 Windows 收孤儿：`taskkill /T /F /PID` 或 JobObject（上节两条路）。
+2. `usage.rs` 目前只认 Claude 的 transcript，其他引擎的用量要补（否则成本面板只对一家诚实）。
+3. 应用探测根目录只有 `%LOCALAPPDATA%\Programs` + `Program Files`，macOS / Linux 的根还是空的——不在本机验证过的路径不硬写。
+4. `src-tauri/tauri.conf.json` 是否要留 CDP 端口（现在的决定是不留）。

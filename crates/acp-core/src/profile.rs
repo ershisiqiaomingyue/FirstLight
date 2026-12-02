@@ -31,6 +31,9 @@ pub struct EngineProfile {
     pub builtin: bool,
     /// `.cmd` / `.bat` 垫片在 Windows 上需要 cmd /c 包装(见 [`resolve_launch`])。
     pub launch_mode: LaunchMode,
+    /// 握手超时秒数。留空按启动方式取默认(本地 CLI 30s,`npx` 180s);
+    /// 慢网络或首次冷启动想放宽时写这里。
+    pub startup_timeout_secs: Option<u64>,
     /// 备注(预设来源、参数是否已核对等)。
     pub notes: Option<String>,
 }
@@ -47,6 +50,7 @@ impl EngineProfile {
             enabled: true,
             builtin: false,
             launch_mode: LaunchMode::Auto,
+            startup_timeout_secs: None,
             notes: None,
         }
     }

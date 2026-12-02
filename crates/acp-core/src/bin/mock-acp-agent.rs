@@ -67,6 +67,10 @@ async fn emit(
 
 #[tokio::main]
 async fn main() -> Result<(), agent_client_protocol::Error> {
+    // 把 pid 写出来:验证「握手超时之后子进程会被收掉」的测试只能靠它认出进程。
+    if let Ok(path) = std::env::var("MOCK_ACP_PID_FILE") {
+        let _ = std::fs::write(path, std::process::id().to_string());
+    }
     let state = Arc::new(RwLock::new(MockState::default()));
     let state_new_session = state.clone();
     let state_load_session = state.clone();
@@ -80,6 +84,11 @@ async fn main() -> Result<(), agent_client_protocol::Error> {
             async move |initialize: InitializeRequest,
                         responder,
                         _connection: ConnectionTo<Client>| {
+                // `MOCK_ACP_HANG=1`:进程活着但永不回 initialize,复现「引擎起来了却
+                // 卡在交互提示」那类超时,用来验证超时路径会不会漏下孤儿进程。
+                if std::env::var("MOCK_ACP_HANG").as_deref() == Ok("1") {
+                    std::future::pending::<()>().await;
+                }
                 let mut capabilities = AgentCapabilities::new()
                     // 两条恢复路径都申报:测试才能分别覆盖 load 与 resume。
                     // `MOCK_ACP_LOAD=0` 时只报 `session/resume`,复现 DSH 那种

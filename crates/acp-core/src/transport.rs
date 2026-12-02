@@ -554,10 +554,11 @@ pub(crate) async fn spawn_engine(
     // 超时按启动方式分档:`npx -y <包>` 第一次会先下载包(几十 MB),30s 不够;
     // 本地已装好的 CLI 则不该等太久 —— 等太久只会把「不是 ACP 引擎」说成「卡住」。
     let via_npx = profile.program.trim().eq_ignore_ascii_case(crate::profile::NPX_PROGRAM);
-    let startup_timeout = if via_npx {
-        std::time::Duration::from_secs(180)
-    } else {
-        std::time::Duration::from_secs(30)
+    // 档案写了就用档案的(慢网络想放宽时改这里),否则按启动方式取默认。
+    let startup_timeout = match profile.startup_timeout_secs {
+        Some(secs) => std::time::Duration::from_secs(secs.max(1)),
+        None if via_npx => std::time::Duration::from_secs(180),
+        None => std::time::Duration::from_secs(30),
     };
     let timeout_secs = startup_timeout.as_secs();
     let info = match tokio::time::timeout(startup_timeout, ready_rx).await {
@@ -570,6 +571,17 @@ pub(crate) async fn spawn_engine(
         }
         Err(_) => {
             shared.shutdown.cancel();
+            // 超时意味着连接任务还卡在 `connect_with` 里等引擎回话,`shutdown`
+            // 取消传不进去(闭包里那句 `shutdown.cancelled().await` 还没轮到)。
+            // 必须 abort 掉任务,让连接被 drop:ACP crate 在 drop 活动连接时会立即
+            // 杀掉子进程(见 agent-client-protocol 的 `AcpAgent` Shutdown 一节)。
+            // 否则每次超时都在本机留下一个仍占着 stdio 的引擎进程,重试几次就攒
+            // 出一串孤儿,还得手工去任务管理器里收拾。
+            // abort 只是登记取消,任务要等运行时下一次调度才被 drop;这里把句柄
+            // await 掉,保证返回错误的那一刻子进程已经收干净(测试里进程还在,
+            // 就是这半步没等的缘故)。
+            task.abort();
+            let _ = task.await;
             let hint = if via_npx {
                 "npx 首次运行需要下载包(可能几十 MB),网络慢时会超时;建议先全局安装对应 CLI"
             } else {

@@ -55,7 +55,11 @@ export function AgentPicker({
  * dsh 这类引擎的模型 value 是 `["deepseek-official","deepseek-v4-flash"]` 这种复合串，
  * 只能原样回给 `session/set_config_option`，所以 value 就是选项值本身，label 才给人看。
  */
-function modelProviders(option: Option, engineName: string): { providers: ProviderOption[]; providerId: string } {
+function modelProviders(
+  option: Option,
+  engineName: string,
+  supportsReasoning: boolean,
+): { providers: ProviderOption[]; providerId: string } {
   const groups = new Map<string, ProviderOption>();
   for (const choice of option.choices) {
     const key = choice.group ?? engineName;
@@ -64,8 +68,10 @@ function modelProviders(option: Option, engineName: string): { providers: Provid
       id: choice.value,
       name: choice.label,
       description: choice.description ?? undefined,
-      // 有思考档位说明这家引擎的模型可调强度，picker 靠这个开关渲染「思考」按钮。
-      supportsReasoning: true,
+      // picker 靠这个开关渲染「思考」按钮，所以它必须跟着引擎真的报没报
+      // `thought_level` 走。写死 true 会让 claude / opencode 这类压根没有强度
+      // 档位的引擎多出一个按了没反应、或者按了会报错的按钮。
+      supportsReasoning,
     });
     groups.set(key, provider);
   }
@@ -101,7 +107,7 @@ export function SessionControls({
   if (!model && !effort && !mode) return null;
 
   const effortOptions = effort?.choices.map((choice) => ({ value: choice.value, label: choice.label })) ?? [];
-  const groups = model ? modelProviders(model, engineName) : null;
+  const groups = model ? modelProviders(model, engineName, effortOptions.length > 0) : null;
 
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-1.5">
