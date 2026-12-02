@@ -103,7 +103,7 @@ export function Composer({
             {controls}
             <BorderBeam
               active={beams.action}
-              size="sm"
+              size="pulse-inner"
               theme="dark"
               strength={0.85}
               borderRadius={16}

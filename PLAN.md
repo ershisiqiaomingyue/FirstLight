@@ -160,3 +160,12 @@
 
 - 待办（明早继续）：`usage.rs` 只认 Claude 的 transcript，dsh 与 codex 的用量还没接；`map.rs` 仍留着 `tool-core::AgentEvent` 的旧注释；`submit_turn` 里 `resolve_workspace` 有一次多余调用；npx 与 `*.cmd` 启动超时后孙进程会留孤儿（要 `taskkill /T` 或 JobObject）；dsh 余额不足属账号侧，通道本身已握手成功。
 
+
+## 光效与思考指示按 libraries-dev 规则收口（2026-12-03 凌晨）
+- 四个包（border-beam 1.4.1、thinking-orbs 0.3.2、bot-avatars 0.2.2、distortion-waves 0.1.0）都已在用：Composer 的输入区光效、发送按钮光效，对话空态的 BotAvatar，运行中的 ThinkingOrb，权限卡的 DistortionWave。本轮对着技能里的放置规则逐条核了一遍。
+- 发送/停止按钮的光效从 size="sm"（旋转型）改成 size="pulse-inner"：规则是「按钮用 pulse-inner、输入框用 pulse-outside」；输入区用的 composer 场景 size="md" + active 不变。
+- 运行中指示的 ThinkingOrb 从 aria-label={phaseLabel} 改成 aria-hidden="true"：它右边紧挨着同一句阶段文案，canvas 再自报一次「Thinking…」等于读屏念两遍；包内自带 role="img" 与默认 label，所以只有在旁边没有文字时才该给 label。
+- 三个包的 reduced-motion 都是包内自己处理（border-beam 的 pulse 块、thinking-orbs 的 useReducedMotion、bot-avatars 的 matchMedia 分支），我们没有覆盖它；FirstLight 自己的光束开关是用户偏好，不是无障碍替代，两者并存。
+- 真窗口验证（CDP）：新建对话后连发两轮 claude。运行中量到 canvas 64x64、aria-hidden="true"，label 从 Thinking… 走到 Composing…，右侧阶段文案「已连上，等首字」同时可见；发送按钮在运行中切成「停止」，光效包装元素空闲与运行两态都在渲染。截图 tmp/probe/shots/orb-running.png。
+- 顺手记一条探针经验：菜单「新建对话」只能靠 pointerdown 打开，合成 click 不行；触发器是 header 里的 button 而不是 header 本身（tmp/probe/fresh-claude.js）。
+- npx tsc --noEmit 无输出，npm test 8 passed。

@@ -69,7 +69,8 @@ export function ConversationThread({
       })}
       {orb ? (
         <div className="flex items-center gap-3 text-sm text-muted-foreground">
-          <ThinkingOrb state={orb} size={64} theme="dark" aria-label={session.phaseLabel} />
+          {/* 旁边的文字已经说了当前在做什么，读屏再念一遍 orb 只是重复。 */}
+          <ThinkingOrb state={orb} size={64} theme="dark" aria-hidden="true" />
           <span>{session.phaseLabel}</span>
         </div>
       ) : null}
