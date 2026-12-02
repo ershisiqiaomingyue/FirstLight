@@ -184,3 +184,10 @@
 - 检查：`cargo test --manifest-path crates\Cargo.toml --lib` 33 + 9 passed，`cargo check --manifest-path src-tauri\Cargo.toml` Finished，`npx tsc --noEmit` 无输出，`npm test` 8 passed。- Debug「安装清单」原来只筛 `status === "missing"`，而没对话通道的引擎一律是 `unsupported`，于是它在本机打印「本机目录里的智能体都装好了」——恰恰是 Kimi CLI、ZCode 根本没装的这台机器。改成筛 `status !== "ready"`，并按本机实况分两种说法：已经有路径的（Grok CLI、WorkBuddy、Qoder）写「已在本机（路径），本应用只接了 CLI/应用」，不然会催人再装一遍已装好的东西；真没有的才给安装方式。顺带去掉重复的 URL（`installHint` 本来就是「去 {url} 安装」，后面再跟一遍 url 是同一句话说两遍）。
 - 真窗口验证：点「安装清单」，日志区给出五行——Grok CLI / WorkBuddy / Qoder 已在本机 + 路径，Kimi CLI「手动安装 · 去 https://kimi.moonshot.cn 安装」，ZCode「手动安装 · 去 https://z.ai 安装」。截图 tmp/probe/shots/debug-install-plan.png（六个自检入口 2×3 排布、菜单栏 Debug 仍是纯图标）。npm 那一条分支此刻无从复现——本机五条 npm 引擎都装好了，它由设置页 opencode 那次实测覆盖。
 - 这一条本身 `npx tsc --noEmit` 无输出；上一批改动提交为 00a7408、nightly-2026-12-03 指向它，`cargo test` 33 + 9 与 `cargo check` 均通过。
+## OpenCode 通了，思考过程也真的出现（2026-12-03 清晨）
+
+- 先前只把 claude 当成唯一能真跑一轮的引擎，是因为 dsh 账户余额不足、其余没验。这轮补上第六个：`opencode acp` 的握手直接过（`已连接 OpenCode（协议版本 1）· load=true resume=true`），`session/new` 给了 11 档模型（`opencode/big-pickle` 等 OpenCode 自家模型，加 `antigravity-gemini/` 两家），自带 `mode`（build / plan），没有 `thought_level`。
+- 在真窗口里选 opencode 发「只回五个字：opencode 通了。」，回「opencode 通了。」。中途踩了一次自己的坑：探针按 `OpenCode` 匹配选项，而目录里的名字是小写 `opencode`，于是选项没点中，消息照样发给了 Claude——`pickOption` 现在改成忽略大小写。
+- 「思考过程」折叠块第一次拿到真数据：Claude 收到「先在心里把 37 乘 89 算一遍，再只回一个数字」，正文里先出现可展开的「思考过程」，内容是它自己的推理（`37 × 89 = 3293. Let me verify: 37 × 90 = 3330, minus 37 = 3293. Yes.`），下面才是 `3293`。截图 tmp/probe/shots/thought-block.png。这条以前只验证过「思考消息不会被画成正文」，现在连折叠块本身也看到了。
+- 顺带确认控件是按引擎自己报的选项长出来的，不是写死的：同一条会话里 claude 显示「Default（模式）+ Opus（模型）」、opencode 显示「Session Mode + OpenCode/Big Pickle」，而 dsh 才有思考强度。claude-code-acp 的 `session/new` 只回 `model`（5 档：default / opus / opus[1m] / haiku / balanced[1m]）和 `mode`（5 档），本来就没有思考强度——所以「claude 上没有强度选择器」是对的，不是缺陷；强度切换的实测证据在 dsh（`reasoning_effort` off/low/high/max）。这条要写进交付说明，免得早上被当成漏做。
+- 顺带值得记一笔：claude 的模型列表里仍有 `balanced[1m]`，也就是上一轮实测 `[claude-code:unrecognized_model]` 的那个别名。现在 `apply_declared_model` 会跳过它挑一个网关真认的别名，会话起来就是 `opus`，所以列表里留着它不再致命；但这是 Rust 侧兜住的，不是模型列表干净了。
