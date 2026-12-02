@@ -74,12 +74,30 @@ impl Integration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum InstallMethod {
-    /// 用 `npx -y` 临时拉起，不写用户全局目录 —— 点一下就能用。
-    Npx { package: &'static str },
-    /// 必须落在本机（自带安装器，或 ACP 入口要求全局命令）。
-    Global { package: &'static str },
+    /// 一条 `npm i -g` 装齐：引擎本体，外加（厂商 CLI 没有 ACP 入口时）它的适配器。
+    ///
+    /// 拆成两条命令只会让「一键安装」变成两次等待、两个失败点：适配器装上了但
+    /// 本体没装，界面上还是「未安装」，用户不知道到底哪一步没成。
+    Npm {
+        packages: &'static [&'static str],
+    },
     /// 只能人工去官网装（Electron 应用、没上 npm 的 CLI）。
+    ///
+    /// 二级、三级那几家都落在这一档，不是懒得接：2026-12-03 逐个查过 npm 上像那么
+    /// 回事的名字——`kimi-cli` 是 0.0.2 的空壳、`zcode` 是 0.0.1、`grok-cli` 挂在
+    /// 无关的 whitesmith 名下、`@workbuddy/cli` 也不是官方——把它们写进一键安装，
+    /// 用户装到的是别人的包。名字没确认是官方发布之前，这一档不许改成 `Npm`。
     Manual { url: &'static str },
+}
+
+impl InstallMethod {
+    /// 要装的 npm 包（`Manual` 没有）。
+    pub fn packages(self) -> &'static [&'static str] {
+        match self {
+            InstallMethod::Npm { packages } => packages,
+            InstallMethod::Manual { .. } => &[],
+        }
+    }
 }
 
 /// 目录里的一条。
@@ -128,8 +146,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["claude"],
         cli_required: &[],
         app_dirs: &["AnthropicClaude", "Claude"],
-        install: InstallMethod::Npx {
-            package: "@zed-industries/claude-code-acp",
+        install: InstallMethod::Npm {
+            packages: &["@anthropic-ai/claude-code", "@zed-industries/claude-code-acp"],
         },
         notes: "厂商 CLI 没有 ACP 入口，走 Zed 的适配器（它自己带 SDK 里的 CLI）。",
     },
@@ -144,8 +162,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["codex"],
         cli_required: &[],
         app_dirs: &["Codex"],
-        install: InstallMethod::Npx {
-            package: "@zed-industries/codex-acp",
+        install: InstallMethod::Npm {
+            packages: &["@openai/codex", "@zed-industries/codex-acp"],
         },
         notes: "厂商 CLI 没有 ACP 入口，走 Zed 的适配器。",
     },
@@ -158,8 +176,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["dsh", "dsh-tui", "dst"],
         cli_required: &[],
         app_dirs: &["DeepSeek Harness"],
-        install: InstallMethod::Global {
-            package: "@deepseek-ai/dsh",
+        install: InstallMethod::Npm {
+            packages: &["@deepseek-ai/dsh"],
         },
         notes: "原生 ACP：`dsh --profile acp` 在 stdio 上服务，模型与思考强度在建会话时协商。",
     },
@@ -242,8 +260,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["gemini"],
         cli_required: &[],
         app_dirs: &[],
-        install: InstallMethod::Global {
-            package: "@google/gemini-cli",
+        install: InstallMethod::Npm {
+            packages: &["@google/gemini-cli"],
         },
         notes: "`gemini --acp` 是它自己的 ACP 模式（`--experimental-acp` 是旧别名）。",
     },
@@ -258,8 +276,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["opencode"],
         cli_required: &[],
         app_dirs: &[],
-        install: InstallMethod::Global {
-            package: "opencode-ai",
+        install: InstallMethod::Npm {
+            packages: &["opencode-ai"],
         },
         notes: "`opencode acp` 直接是 ACP 服务端。",
     },
@@ -314,5 +332,43 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), total, "目录里有重复的 id");
+    }
+
+    /// 能在对话页发消息的引擎必须一键可装 —— 这是「我们帮用户装上，不像 Orca
+    /// 让人自己去官网下」的具体落点。退化成 `Manual` 就等于把这一步还给了用户。
+    #[test]
+    fn chat_capable_engines_are_one_click_installable() {
+        for entry in catalog() {
+            if !entry.integration.supports_chat() {
+                continue;
+            }
+            assert!(
+                !entry.install.packages().is_empty(),
+                "{} 能对话却不能一键安装",
+                entry.id
+            );
+        }
+    }
+
+    /// 包名不能是空串或带空格的串：它们会被原样拼进 `npm i -g` 的 argv，
+    /// 一个手滑的空串会让整条安装命令变成装 npm 自己。
+    #[test]
+    fn install_packages_are_well_formed() {
+        for entry in catalog() {
+            for package in entry.install.packages() {
+                assert!(
+                    !package.trim().is_empty() && !package.contains(' '),
+                    "{} 的安装包名不合法：{package:?}",
+                    entry.id
+                );
+            }
+            if let InstallMethod::Manual { url } = entry.install {
+                assert!(
+                    url.starts_with("http"),
+                    "{} 声明了手动安装却没给链接：{url:?}",
+                    entry.id
+                );
+            }
+        }
     }
 }

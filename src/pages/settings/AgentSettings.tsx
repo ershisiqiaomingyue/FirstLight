@@ -7,16 +7,25 @@ import { agentMode, agentModeChoices, setAgentMode, subscribeAgentModes, type Ag
 
 const tierOrder = ["一级", "二级", "三级", "其他"];
 
-const statusLabel: Record<Engine["status"], string> = {
-  ready: "已就绪",
-  missing: "未安装",
-  unsupported: "仅 CLI",
-};
+/**
+ * 一行右侧那半句话是用户在扫列表时唯一的判断依据，所以按「本机到底有什么」来说：
+ * 有 CLI 就是「仅 CLI」，只有桌面应用就是「只有应用」，都没有就直说没接上。
+ * 一律写「仅 CLI」会让装着 WorkBuddy 应用的人以为命令行也能用了。
+ */
+function statusText(engine: Engine): string {
+  if (engine.status === "ready") return engine.vendor;
+  if (engine.status === "unsupported") {
+    if (engine.cliPath) return "仅 CLI";
+    if (engine.appPath) return "只有应用";
+    return "未接入";
+  }
+  return "未安装";
+}
 
 // 按钮上写动作，不写名词：「安装方式」看着像标签，点下去才知道只是给一句提示。
+// 我们只走 npm 一条路（引擎本体和适配器一次装齐），所以两个键就够。
 const installLabel: Record<string, string> = {
-  global: "全局安装",
-  npx: "npx 安装",
+  npm: "一键安装",
   manual: "如何安装",
 };
 
@@ -169,7 +178,7 @@ function EngineRow({
           <div className="flex items-baseline gap-2">
             <p className="truncate text-sm font-medium">{engine.name}</p>
             <span className="shrink-0 text-xs text-muted-foreground">
-              {engine.status === "ready" ? engine.vendor : statusLabel[engine.status]}
+              {statusText(engine)}
             </span>
           </div>
           {/* 路径一长就被截断，鼠标停一下能看到全的，免得用户去猜装在哪。 */}
@@ -196,7 +205,9 @@ function EngineRow({
             // 没装的时候「仅 CLI」和「未安装」说的是同一件事，同时出现只是噪音。
             <span className="text-xs text-muted-foreground">仅 CLI</span>
           ) : null}
-          {engine.status === "missing" ? (
+          {/* 没就绪就给条路：未接入的那几家虽然还聊不了，但「怎么装」也得说清楚，
+              否则用户看到「未接入」只能自己上网搜。 */}
+          {engine.status !== "ready" ? (
             <Button variant="secondary" size="sm" disabled={disabled} onClick={onInstall}>
               {busy ? "安装中" : installLabel[engine.installKind] ?? "安装"}
             </Button>

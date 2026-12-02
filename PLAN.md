@@ -169,3 +169,16 @@
 - 真窗口验证（CDP）：新建对话后连发两轮 claude。运行中量到 canvas 64x64、aria-hidden="true"，label 从 Thinking… 走到 Composing…，右侧阶段文案「已连上，等首字」同时可见；发送按钮在运行中切成「停止」，光效包装元素空闲与运行两态都在渲染。截图 tmp/probe/shots/orb-running.png。
 - 顺手记一条探针经验：菜单「新建对话」只能靠 pointerdown 打开，合成 click 不行；触发器是 header 里的 button 而不是 header 本身（tmp/probe/fresh-claude.js）。
 - npx tsc --noEmit 无输出，npm test 8 passed。
+## 智能体安装：从三条路收成一条（2026-12-03 凌晨）
+
+- `InstallMethod` 由 `Npx / Global / Manual` 三档收成 `Npm { packages } | Manual { url }` 两档（`crates/agent-catalog/src/catalog.rs`）。理由是拆成两条命令只会把「一键安装」做成两次等待、两个失败点：适配器装上了本体没装，界面还是「未安装」，用户不知道哪步没成。claude / codex 各把厂商 CLI 与适配器列进同一条 `npm i -g`（`@anthropic-ai/claude-code` + `@zed-industries/claude-code-acp`、`@openai/codex` + `@zed-industries/codex-acp`），dsh / gemini / opencode 各自本体一条。
+- `install_agent` 改 async + `tauri::async_runtime::spawn_blocking`：原来在 async fn 里直接 `Command::output()`，一次 npm 安装能把 runtime 线程堵 30–60 秒。装完重新探测并回新的 Snapshot；**npm 说装完了但 PATH 上仍找不到 CLI 时不许报成功**，给「重开一次应用再检测」（PATH 是进程启动时抓的）。
+- 前后端文案对齐：`install_kind` 出 `npm`，`install_label` 出 `npm i -g <packages>`；`AgentSettings` 按钮写「一键安装 / 如何安装」，`DebugPanel` 的安装清单写「npm 一键安装」。按钮写字是动作不是名词——「安装方式」看着像标签，点下去才知道只给一句提示。
+- 未接入的引擎（二级三级那五家）原来连按钮都不渲染，用户看到「未接入」只能自己上网搜；现在只要没就绪就给按钮，手动档点出来是「Kimi CLI：去 https://kimi.moonshot.cn 安装」。
+- 行右侧那半句话改成本机事实三分：有 CLI 写「仅 CLI」、只有桌面应用写「只有应用」、都没有写「未接入」。原来一律写「仅 CLI」，装了 WorkBuddy 的人会以为命令行也能用了。
+- 二级三级继续走 `Manual`，不是懒得接：2026-12-03 逐个 `npm view` 过像那么回事的名字——`kimi-cli` 是 0.0.2 的空壳、`zcode` 是 0.0.1、`grok-cli` 挂在无关的 whitesmith 名下、`@workbuddy/cli` 也不是官方。把它们写进一键安装，用户装到的是别人的包。这条写进了 `Manual` 的注释，并加两条测试兜住（`chat_capable_engines_are_one_click_installable`、`install_packages_are_well_formed`）。
+- 真机验证（CDP，1470 端口 dev 桌面）：设置 → 智能体列出 10 个引擎，一级三个「对话」可用；点 opencode 那一行的「一键安装」→ 按钮变「安装中」→ 18 秒后该行翻成 `opencode / SST / CLI · C:\nvm4w\nodejs\opencode.cmd`，运行中六次采样都还停在「未安装 · 安装中」，说明是安装真的跑完才刷新，不是点了就假刷新。截图 tmp/probe/shots/agents-settings-before.png、agents-settings-after.png、agents-settings-manual.png。**本机因此多装了全局包 opencode-ai，不想要就 `npm uninstall -g opencode-ai`。**
+- dsh 的 `DSH_HOME=""` 语义核对过：预设里的空 env 表示「沿用引擎自身配置」而不是清空，本机父进程带 `DSH_HOME=C:\Users\95233\.dsh` 时 `handshake dsh` 仍然连上（deepseek-harness-acp，协议版本 1，model 与 reasoning_effort 各 4 档），所以保持原样。
+- 扫尾：`map.rs` 头注释里指向 `tool-core::AgentEvent` 的说法改成本机 JSON（这个 crate 不依赖宿主事件类型，握手示例与桌面端共用）；`submit_turn` 里第二次 `resolve_workspace` 不删——会话里存的是上一轮的字符串，目录可能这期间被删，早一步拦住能给出「工作区不存在」而不是让引擎抛 RPC 错误，理由写进注释。
+- 第 3 项到此收口：core-libs 的 `acp` 分支已逐个看过，acp-core 已拉且文件集与本机一致（多了我们自己写的 examples/handshake.rs）；`agent-core` 是进程内 agent runtime + 安卓工具，`terminal-core` 受 remote-core 拖累且只有「CLI 通道」落地时才用得上，`tool-core`/`android-core`/`os-core`/`remote-core`/`document-core` 与本机桌面端无关，均不拉。
+- 检查：`cargo test --manifest-path crates\Cargo.toml --lib` 33 + 9 passed，`cargo check --manifest-path src-tauri\Cargo.toml` Finished，`npx tsc --noEmit` 无输出，`npm test` 8 passed。

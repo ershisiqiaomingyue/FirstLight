@@ -1,7 +1,10 @@
-//! ACP `session/update` → 既有 `AgentEvent` 映射(§5.3),以及
+//! ACP `session/update` → 本机事件 JSON 的映射(§5.3),以及
 //! StopReason → 结束原因映射(附录 A)。
 //!
 //! 纪律:未知事件安全降级为普通文本/状态,绝不因不认识的扩展字段中断流。
+//!
+//! 这里只产出 JSON,不依赖宿主的事件类型:同一个 `acp-core` 既被 FirstLight 用,
+//! 也被握手示例用,把宿主的类型塞进来这两边就绑死了。
 
 use serde_json::{json, Value};
 
@@ -10,11 +13,11 @@ use agent_client_protocol::v1::schema::{
     ToolCallContent, ToolCallStatus,
 };
 
-/// ACP 会话事件映射产物:`AgentEvent`(tool-core)或需要旁路到 UI 的
+/// ACP 会话事件映射产物:进事件管线的 JSON,或需要旁路到 UI 的
 /// 非回合载荷(模型选择器刷新等)。
 #[derive(Debug, Clone, PartialEq)]
 pub enum MappedEvent {
-    /// 进入既有事件管线(持久化 + 线程快照 + UI)。
+    /// 进入宿主的消息管线(持久化 + 线程快照 + UI)。
     Agent(Value),
     /// 会话配置选项(configOptions)已更新 → 右下角模型选择器数据源。
     ConfigOptions(Vec<Value>),

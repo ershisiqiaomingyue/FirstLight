@@ -146,8 +146,7 @@ export function DebugPanel({
       const missing = snapshot.engines.filter((engine) => engine.status === "missing");
       if (missing.length === 0) return ["本机目录里的智能体都装好了"];
       return missing.map((engine) => {
-        const how =
-          engine.installKind === "npx" ? "npx 临时安装" : engine.installKind === "global" ? "全局安装" : "手动安装";
+        const how = engine.installKind === "npm" ? "npm 一键安装" : "手动安装";
         const hint = engine.installHint ? ` · ${engine.installHint}` : "";
         const where = engine.installUrl ? ` · ${engine.installUrl}` : "";
         return `${engine.name}：${how}${hint}${where}`;

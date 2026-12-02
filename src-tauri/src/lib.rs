@@ -348,16 +348,14 @@ fn find_label(engine_id: &str) -> String {
 
 fn install_kind(install: InstallMethod) -> &'static str {
     match install {
-        InstallMethod::Npx { .. } => "npx",
-        InstallMethod::Global { .. } => "global",
+        InstallMethod::Npm { .. } => "npm",
         InstallMethod::Manual { .. } => "manual",
     }
 }
 
 fn install_label(install: InstallMethod) -> String {
     match install {
-        InstallMethod::Npx { package } => format!("点一下用 npx 拉起 {package}"),
-        InstallMethod::Global { package } => format!("npm i -g {package}"),
+        InstallMethod::Npm { packages } => format!("npm i -g {}", packages.join(" ")),
         InstallMethod::Manual { url } => format!("去 {url} 安装"),
     }
 }
@@ -646,37 +644,47 @@ fn refresh_agents(store: State<Store>) -> Snapshot {
 
 /// 安装一个智能体。
 ///
-/// 只做两件确定的事：`Global` 走 `npm i -g`，`Npx` 走 `npm exec` 预热一次缓存
-/// （真发消息时 `acp-core` 会用 `npx -y` 拉起）；`Manual` 交回链接让用户自己装，
-/// 不伪造「装好了」。
+/// 一条 `npm i -g` 装齐（引擎本体 + 需要时的 ACP 适配器）；`Manual` 交回链接让
+/// 用户自己装，不伪造「装好了」。npm 是阻塞进程，扔到阻塞线程池等它，别占住
+/// 异步运行时里干活的那个线程 —— 装一次要几十秒，占着会让别的事件停摆。
 #[tauri::command]
 async fn install_agent(store: State<'_, Store>, engine_id: String) -> Result<Snapshot, String> {
     let entry = agent_catalog::find(&engine_id).ok_or_else(|| "未知引擎".to_string())?;
+    let packages = entry.install.packages();
+    if packages.is_empty() {
+        let url = match entry.install {
+            InstallMethod::Manual { url } => url,
+            _ => "",
+        };
+        return Err(format!("{} 需要手动安装：{url}", entry.label));
+    }
     let program = if cfg!(windows) { "npm.cmd" } else { "npm" };
-    let args: Vec<String> = match entry.install {
-        InstallMethod::Global { package } => {
-            vec!["install".into(), "-g".into(), package.into()]
-        }
-        InstallMethod::Npx { package } => vec![
-            "exec".into(),
-            "--yes".into(),
-            package.into(),
-            "--".into(),
-            "--version".into(),
-        ],
-        InstallMethod::Manual { url } => {
-            return Err(format!("{} 需要手动安装：{url}", entry.label));
-        }
-    };
-    let output = std::process::Command::new(program)
-        .args(&args)
-        .output()
-        .map_err(|error| format!("启动 npm 失败：{error}（本机需要 Node.js 18 及以上）"))?;
+    let mut args: Vec<String> = vec!["install".into(), "-g".into()];
+    args.extend(packages.iter().map(|package| package.to_string()));
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        std::process::Command::new(program).args(&args).output()
+    })
+    .await
+    .map_err(|error| format!("安装任务没能跑起来：{error}"))?
+    .map_err(|error| format!("启动 npm 失败：{error}（本机需要 Node.js 18 及以上）"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("安装失败：{}", clip(&stderr, 300)));
     }
-    *store.presences.lock().expect("presences") = agent_catalog::probe_all();
+    let presences = agent_catalog::probe_all();
+    let installed = presences
+        .iter()
+        .any(|presence| presence.id == entry.id && presence.cli.is_some());
+    *store.presences.lock().expect("presences") = presences;
+    if !installed {
+        // npm 说成功了、探测还是没有：多半是装完之后新命令的目录不在本进程的
+        // PATH 里。含糊地返回「成功」会让用户以为已经能用了。
+        return Err(format!(
+            "{} 的 npm 包装完了，但 PATH 上还是找不到 {}。重开一次应用再检测。",
+            entry.label,
+            entry.cli.join(" / ")
+        ));
+    }
     Ok(store.snapshot())
 }
 
@@ -865,6 +873,8 @@ async fn submit_turn(
         (conversation_id, engine_id, workspace)
     };
 
+    // 会话里的工作区是上一轮存下的字符串，这一轮发之前重新确认一次：目录可能在这期间
+    // 被删掉或被换掉，早一步拦住能给出「工作区不存在」，而不是让引擎抛 RPC 错误。
     let cwd = match resolve_workspace(&app, &workspace) {
         Ok(path) => path,
         Err(error) => return Err(fail_turn(&app, &conversation_id, error)),
