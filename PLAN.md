@@ -150,3 +150,13 @@
 - gemini `Gemini API key is missing`、dsh `Insufficient Balance` 都是账号/凭据侧的事，通道本身已握手成功，不作为待修项。
 - 新增档位记忆：`src/pages/conversation/enginePrefs.ts` 按引擎记住上次的模型/思考强度/模式（localStorage `firstlight.engine-prefs`，读档坏了一律当没存过）；`submit_turn` 新增 `optionPrefs`，在会话连上之后、发第一条消息之前按引擎自己 `configOptions` 的顺序依次 `set_config_option` 套用 —— 顺序很关键，有的引擎换模式会把模型重置回默认档。切失败只打一行日志、不拦住这轮消息。
 - 新增 `src-tauri/src/agent.rs::ordered_prefs` 与 3 个单测（跟随引擎顺序、丢掉引擎没有的档位、空集合不下发），`cargo test --lib` 3 passed；`tests/enginePrefs.test.mts` 4 个单测（按引擎隔离、后者覆盖前者、空 id 丢弃、存储损坏回落），`node --test` 7 passed；`npx tsc --noEmit`、`cargo check` 均通过。
+
+- 修掉「换模型顺手把思考强度打回默认档」的静默丢档：dsh 换模型后 `reasoning_effort` 从 `max` 掉回 `high`，用户刚选的档位没了。`acp-core` 的 `set_config_option` 改成：切换前留一份选项快照 → 发切换 → 比对引擎回的选项集 → 被顺手改掉的其它项按原值再设回去（只认 `model` / `thought_level` / `mode` 三类，且原值必须还在新清单里，否则硬设回去只会再报一次错）。三条通道（`set_config_option` / `set_model` / `set_mode`）抽成 `apply_config_option`；`merge_option_change` 与 `options_to_restore` 是纯函数。
+- `cargo test -p acp-core --lib` 33 passed（原 26，新增 7 条：未动的不碰、被重置的还原、引擎不再提供的值不强设、被切的那项永不还原、未知 category 交给引擎、老式回包只改当前值、新式回包整集替换）。
+- 真机验证（重启 dev 桌面后跑）：选 DeepSeek Harness → 发一条（回 `Insufficient Balance`，会话仍在）→ 思考强度 Max → 模型从 `DeepSeek-V4.1-Flash` 切到 `DeepSeek-V4-Pro` → 后端 `model = ["deepseek-account","deepseek-v4-pro"]`、`effort = max` 保持不变，界面标签同步为 `选择模型，当前 DeepSeek-V4-Pro` / `选择思考强度，当前 Max`。这是「切模型、切思考强度无感」的实证。
+- Debug 浮窗六项自检在真窗口里逐项点过：`探测智能体` 回「目录 10 项 · 可对话 4 项」并逐条打印 CLI 与应用路径；`档位记忆` 回 `Claude Code：model = opus` / `DeepSeek Harness：reasoning_effort = max · model = ["deepseek-account","deepseek-flash"]`；日志区 `aria-live` 正常回显。Debug 按钮仍是纯图标（量到 32px、innerText 为空）。截图 tmp/probe/shots/debug-panel.png。
+- 重启 dev 桌面后 `localStorage["firstlight.engine-prefs"]` 仍在（claude=opus、dsh reasoning_effort=max、dsh model 那组），新会话开出来直接是上次那套档位 —— 档位记忆跨进程有效。
+- claude 一条完整回合真跑通（`只回一句话：claude 通了。` → `claude 通了。`，95233 · Claude Code），模型是 `Opus`（别名，落到 `deepseek-v4.1-flash[1m]`）；引擎仍会回带 `balanced[1m]` 这个上游并不存在的名字，界面不再自动选它。
+
+- 待办（明早继续）：`usage.rs` 只认 Claude 的 transcript，dsh 与 codex 的用量还没接；`map.rs` 仍留着 `tool-core::AgentEvent` 的旧注释；`submit_turn` 里 `resolve_workspace` 有一次多余调用；npx 与 `*.cmd` 启动超时后孙进程会留孤儿（要 `taskkill /T` 或 JobObject）；dsh 余额不足属账号侧，通道本身已握手成功。
+
