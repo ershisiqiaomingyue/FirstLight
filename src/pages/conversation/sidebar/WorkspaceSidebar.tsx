@@ -1,10 +1,10 @@
 import { useRef, useState, type MouseEvent } from "react";
 import { ContextMenu, type ContextMenuItem } from "rain-ui";
 import { AgentIcon, modelLabel } from "../pickers";
-import { AppIcon, Badge, Button, Input } from "rain-ui";
+import { AppIcon, Badge, Button, Input, Tooltip } from "rain-ui";
 import { BotSidebarNewMenu, BotSidebarOptionsMenu, type BotSidebarOptions } from "./BotSidebarMenus";
 import { sessionMarker, visibleOrb } from "../effects";
-import { ThinkingOrb } from "thinking-orbs";
+import { StatusPill } from "../StatusPill";
 import type { Session } from "../types";
 import "./sidebar.css";
 
@@ -103,7 +103,7 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
   }
 
   return (
-    <aside className="workspace-sidebar" aria-label="Bot 与项目" data-preview={preview || undefined}>
+    <aside id="conversation-sidebar" className="workspace-sidebar" aria-label="Bot 与项目" data-preview={preview || undefined}>
       <div className="workspace-search">
         <AppIcon name="search" className="size-4" aria-hidden="true" />
         <Input ref={searchRef} type="search" aria-label="搜索 Bot 与项目" placeholder="搜索" value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -115,7 +115,9 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
         </summary>
         {preview ? (
           <div className="workspace-section-actions">
-            <Button variant="ghost" size="icon-xs" icon={<AppIcon name="search" />} aria-label="搜索 Bot" onClick={() => searchRef.current?.focus()} />
+            <Tooltip asChild content="搜索 Bot">
+              <Button variant="ghost" size="icon-xs" icon={<AppIcon name="search" />} aria-label="搜索 Bot" onClick={() => searchRef.current?.focus()} />
+            </Tooltip>
             <BotSidebarOptionsMenu options={botOptions} onChange={setBotOptions} />
             <BotSidebarNewMenu onCreate={createPreview} />
           </div>
@@ -124,12 +126,12 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
           <ul className="workspace-bots" aria-label="模拟 Bots">
             {bots.map((bot) => (
               <li key={bot.name}>
+                <Tooltip asChild content={bot.message}>
                 <Button
                   variant="ghost"
                   className="workspace-bot"
                   aria-pressed={previewSelection === bot.name}
                   aria-label={bot.name}
-                  title={bot.message}
                   onClick={() => setPreviewSelection(bot.name)}
                 >
                   {bot.group ? (
@@ -150,6 +152,7 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
                   </span>
                   {bot.group ? null : <AppIcon name="chevron-right" className="workspace-row-chevron size-3.5" aria-hidden="true" />}
                 </Button>
+                </Tooltip>
               </li>
             ))}
           </ul>
@@ -163,11 +166,18 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
         <div className="workspace-section-actions">
           {preview ? (
             <>
-              <Button variant="ghost" size="icon-xs" icon={<AppIcon name="bell" />} aria-label="项目通知" disabled />
-              <Button variant="ghost" size="icon-xs" icon={<AppIcon name="sliders" />} aria-label="项目筛选" disabled />
+              {([{ icon: "bell", label: "项目通知" }, { icon: "sliders", label: "项目筛选" }] as const).map(({ icon, label }) => (
+                <Tooltip asChild key={icon} content={`${label}（暂未接入）`}>
+                  <span tabIndex={0} className="inline-flex">
+                    <Button variant="ghost" size="icon-xs" icon={<AppIcon name={icon} />} aria-label={label} disabled />
+                  </span>
+                </Tooltip>
+              ))}
             </>
           ) : null}
-          <Button variant="ghost" size="icon-xs" icon={<AppIcon name="plus" />} aria-label="添加项目" title="打开项目目录" onClick={onAddProject} />
+          <Tooltip asChild content="打开项目目录">
+            <Button variant="ghost" size="icon-xs" icon={<AppIcon name="plus" />} aria-label="添加项目" onClick={onAddProject} />
+          </Tooltip>
         </div>
         {showPreviewProject ? (
           <details className="workspace-project workspace-preview-project" aria-label="模拟项目" open>
@@ -198,7 +208,7 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
         {projects.size === 0 && !showPreviewProject ? <p className="workspace-empty">{query ? "没有匹配的项目" : "暂无项目"}</p> : null}
         {[...projects].map(([path, items]) => (
           <details className="workspace-project" key={path} open>
-            <summary title={path} onContextMenu={(event) => showMenu(event, [
+            <summary onContextMenu={(event) => showMenu(event, [
               { label: "新建对话", icon: <AppIcon name="plus" size={15} />, onSelect: () => onNewSession(path) },
               ...(path === defaultWorkspace ? [] : [{
                 label: "移出侧栏",
@@ -209,30 +219,36 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
             ])}>
               <AppIcon name="chevron-right" className="workspace-disclosure size-3.5 shrink-0" aria-hidden="true" />
               <AppIcon name="folder" className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{path === defaultWorkspace ? "默认工作区" : workspaceName(path)}</span>
+              <Tooltip asChild content={path}>
+                <span className="truncate">{path === defaultWorkspace ? "默认工作区" : workspaceName(path)}</span>
+              </Tooltip>
               {/* 目录行上的加号：在这个项目里新起一个会话，先挑智能体和模型。
                   它在 summary 里，不挡住冒泡的话点一下会把目录折叠掉。 */}
+              <Tooltip asChild content="新建会话">
               <Button
                 variant="ghost"
                 size="icon-xs"
                 className="workspace-project-add"
                 icon={<AppIcon name="plus" />}
                 aria-label={`在 ${workspaceName(path)} 中新建会话`}
-                title="新建会话"
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
                   onNewSession(path);
                 }}
               />
+              </Tooltip>
             </summary>
             {items.length === 0 ? <p className="workspace-empty">暂无对话</p> : null}
             <ul>
               {items.map((item) => {
                 const marker = sessionMarker(item.phase);
                 const orb = visibleOrb(item.phase, item.orb);
+                const model = modelLabel(item.options.find((option) => option.kind === "model"));
+                const details = [item.title, item.engineName, model, orb ? item.phaseLabel || "运行中" : marker].filter(Boolean).join(" · ");
                 return (
                   <li key={item.id}>
+                    <Tooltip asChild content={details}>
                     <Button
                       variant="ghost"
                       className="workspace-session"
@@ -242,20 +258,17 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
                         { label: "删除对话", icon: <AppIcon name="trash" size={15} />, danger: true, onSelect: () => onDeleteSession(item) },
                       ])}
                     >
-                      <span className="workspace-session-status"
-                        role={orb ? "img" : undefined}
-                        aria-label={orb ? item.phaseLabel || "运行中" : undefined}
-                        aria-hidden={!orb}
-                        title={orb ? item.phaseLabel : undefined}>
-                        {orb && <ThinkingOrb state={orb} size={20} theme="auto" aria-hidden="true" />}
+                      <span className="workspace-session-status">
+                        {orb ? <StatusPill state={orb} label={item.phaseLabel || "运行中"} size="nav" /> : null}
                       </span>
                       <span className="workspace-session-copy">
                         <span className="truncate">{item.title}</span>
                         <ConversationAgent id={item.engineId} name={item.engineName}
-                          model={modelLabel(item.options.find((option) => option.kind === "model"))} />
+                          model={model} />
                       </span>
                       {marker && !orb ? <Badge variant="warning">{marker}</Badge> : null}
                     </Button>
+                    </Tooltip>
                   </li>
                 );
               })}
@@ -273,7 +286,7 @@ function ConversationAgent({ id, name, model }: { id: string; name: string; mode
     <span className="workspace-session-agent">
       <AgentIcon id={id} />
       <span className="truncate">{name}</span>
-      {model && <span className="truncate" title={model}>· {model}</span>}
+      {model && <span className="truncate">· {model}</span>}
     </span>
   );
 }

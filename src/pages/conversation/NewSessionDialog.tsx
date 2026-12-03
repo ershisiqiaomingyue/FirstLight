@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Button,
   Dialog,
@@ -8,7 +8,7 @@ import {
   Select,
   AppIcon,
 } from "rain-ui";
-import { engineOptions } from "./api";
+import { cachedEngineOptions, engineOptions } from "./api";
 import { rememberedChoices } from "./enginePrefs";
 import { AgentPicker, optionChoices } from "./pickers";
 import { workspaceName } from "./sidebar/WorkspaceSidebar";
@@ -25,7 +25,7 @@ const kindLabel: Record<string, string> = {
  * 项目行的 `+`：在某个已打开的目录里起会话，先挑智能体，再挑模型。
  *
  * 档位是引擎在 `session/new` 里才报的，所以后端为此开一个临时会话（`engine_options`），
- * 读完立刻关掉——不会出现在会话列表里，也不花 token。同一引擎只探一次，结果缓存在本组件。
+ * 读完立刻关掉，会话列表不会新增记录。弹窗复用主页预热和设置刷新拿到的选项。
  */
 export function NewSessionDialog({ project, projectLabel, preferredEngine, engines, onClose, onStart }: {
   /** 要在哪个目录里起会话；`null` 表示关着。 */
@@ -36,53 +36,33 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
   onClose: () => void;
   onStart: (choice: { engineId: string; optionPrefs: Record<string, string> }) => void;
 }) {
-  const [engineId, setEngineId] = useState("");
-  const [options, setOptions] = useState<Option[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [selectedEngine, setSelectedEngine] = useState("");
+  const [result, setResult] = useState<{ engineId: string; options?: Option[]; error?: string }>();
   const [picks, setPicks] = useState<Record<string, string>>({});
-  const cache = useRef(new Map<string, Option[]>());
-
   const open = project !== null;
   const ready = engines.filter((engine) => engine.status === "ready");
-  const engine = ready.find((item) => item.id === engineId) ?? null;
-
-  // 每次打开都回到一个能用的智能体：上次选的那家还在就留着，卸载了就换第一个。
-  useEffect(() => {
-    if (!open) return;
-    setError(null);
-    setEngineId((current) => ready.find((item) => item.id === preferredEngine)?.id ??
-      ready.find((item) => item.id === current)?.id ?? ready[0]?.id ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, engines, preferredEngine]);
+  const engine = ready.find((item) => item.id === selectedEngine) ??
+    ready.find((item) => item.id === preferredEngine) ?? ready[0];
+  const engineId = engine?.id ?? "";
+  const latest = result?.engineId === engineId ? result : undefined;
+  const options = cachedEngineOptions(engineId) ?? latest?.options;
+  const error = options ? undefined : latest?.error;
+  const loading = open && !!engineId && !options && !error;
 
   useEffect(() => {
     if (!open || !engineId) {
-      setOptions(null);
-      return;
-    }
-    const cached = cache.current.get(engineId);
-    if (cached) {
-      setOptions(cached);
-      setLoading(false);
-      setError(null);
+      setResult(undefined);
+      setSelectedEngine("");
+      setPicks({});
       return;
     }
     let cancelled = false;
-    setOptions(null);
-    setLoading(true);
-    setError(null);
-    engineOptions(engineId)
+    void engineOptions(engineId)
       .then((list) => {
-        if (cancelled) return;
-        cache.current.set(engineId, list);
-        setOptions(list);
+        if (!cancelled) setResult({ engineId, options: list });
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setResult({ engineId, error: reason instanceof Error ? reason.message : String(reason) });
       });
     return () => {
       cancelled = true;
@@ -90,21 +70,18 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
   }, [open, engineId]);
 
   // 默认值取这台引擎上次用的档位（可能不存在了，那就退回引擎自己报的当前值）。
-  useEffect(() => {
-    if (!options) return;
-    const remembered = rememberedChoices(engineId);
-    const next: Record<string, string> = {};
-    for (const option of options) {
+  const remembered = options ? rememberedChoices(engineId) : {};
+  const optionPrefs: Record<string, string> = {};
+  for (const option of options ?? []) {
       const wanted = remembered[option.id];
-      const usable = wanted !== undefined && option.choices.some((choice) => choice.value === wanted);
-      next[option.id] = usable ? wanted : option.current;
-    }
-    setPicks(next);
-  }, [options, engineId]);
+      const picked = picks[option.id];
+      const selected = [picked, wanted].find((value) => option.choices.some((choice) => choice.value === value));
+      optionPrefs[option.id] = selected ?? option.current;
+  }
 
   function start() {
     if (!engine) return;
-    onStart({ engineId: engine.id, optionPrefs: picks });
+    onStart({ engineId: engine.id, optionPrefs });
   }
 
   return (
@@ -125,10 +102,9 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
             value={engineId}
             onChange={(id) => {
               if (id === engineId) return;
-              setOptions(null);
+              setResult(undefined);
               setPicks({});
-              setLoading(true);
-              setEngineId(id);
+              setSelectedEngine(id);
             }}
             inDialog
           />
@@ -138,7 +114,7 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
               <p className="text-xs text-muted-foreground">{kindLabel[option.kind] ?? option.name}</p>
               <Select
                 options={optionChoices(option, engineId)}
-                value={picks[option.id] ?? option.current}
+                value={optionPrefs[option.id]}
                 onChange={(value) => setPicks((current) => ({ ...current, [option.id]: value }))}
                 aria-label={`选择${kindLabel[option.kind] ?? option.name}`}
                 className="w-full"
@@ -148,13 +124,13 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
         </div>
 
         {/* 探测要起一个临时会话，慢的时候说明白在干嘛；读不到就退回「连上后再选」。 */}
-        {loading ? <p className="mt-3 text-xs text-muted-foreground">正在读取这个智能体能选的档位…</p> : null}
+        {loading ? <p role="status" className="mt-3 text-xs text-muted-foreground">正在读取档位，可先用默认档位开始对话。</p> : null}
         {error ? <p role="alert" className="mt-3 text-xs text-destructive">读不到可选档位：{error}</p> : null}
         {!engine && !loading ? <p className="mt-3 text-xs text-muted-foreground">还没有能对话的智能体，先到设置里装一个（或切到「对话」）。</p> : null}
 
         <div className="mt-6 flex items-center justify-end gap-2">
           <Button variant="danger" size="sm" onClick={onClose}>取消</Button>
-          <Button size="sm" disabled={!engine || loading} onClick={start}>开始对话</Button>
+          <Button size="sm" disabled={!engine} onClick={start}>开始对话</Button>
         </div>
       </DialogContent>
     </Dialog>

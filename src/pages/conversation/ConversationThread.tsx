@@ -1,10 +1,11 @@
 import { BotAvatar } from "bot-avatars";
-import { DistortionWave } from "distortion-waves";
-import { useEffect, useRef, useState } from "react";
-import { AppIcon, Button, UICard } from "rain-ui";
-import { ThinkingOrb } from "thinking-orbs";
-import { isTurnRunning, type OrbName } from "./effects";
+import { useId, useState, type ReactNode } from "react";
+import { AppIcon, Button, Spinner, Tooltip, UICard } from "rain-ui";
+import { isTurnRunning } from "./effects";
 import type { ChatMessage, Session } from "./types";
+import { MessageMarkdown } from "./MessageMarkdown";
+import { ResponseStream } from "./ResponseStream";
+import { useCopyFeedback } from "./useCopyFeedback";
 
 export function ConversationEmptyState() {
   return (
@@ -16,66 +17,132 @@ export function ConversationEmptyState() {
     </div>
   );
 }
-
 export function ConversationThread({
   session,
-  orb,
-  onAnswer,
 }: {
   session: Session;
-  orb: OrbName | null;
-  onAnswer: (choice: "allow" | "deny") => void;
 }) {
-  const hideLiveTool = session.phase === "tool";
   const running = isTurnRunning(session.phase);
-  const blocks = toBlocks(session.messages, hideLiveTool);
+  const blocks = toBlocks(session.messages);
   const last = blocks[blocks.length - 1];
   return (
-    <div className="flex flex-col gap-4">
-      {blocks.map((block) => {
-        if (block.kind === "thought") {
-          // 思考过程单独成块、默认折起来，否则它和正文连成一大段，
-          // 看着像回答里混了自言自语。
-          return (
-            <ThoughtBlock
-              key={block.id}
-              text={block.text}
-              running={running && block === last}
-            />
-          );
-        }
-        if (block.kind === "user") {
-          return (
-            <div key={block.id} className="flex justify-end">
-              <div className="max-w-xl whitespace-pre-wrap rounded-panel bg-secondary px-3 py-2 text-sm leading-relaxed text-foreground">
-                {block.text}
-              </div>
-            </div>
-          );
-        }
-        if (block.kind === "tool") {
-          return (
-            <div key={block.id} className="flex items-center gap-2 text-sm text-muted-foreground">
-              <AppIcon name="folder" className="size-3.5" />
-              <span>{block.text}</span>
-            </div>
-          );
-        }
-        return (
-          <p key={block.id} className="max-w-2xl whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-            {block.text}
-          </p>
-        );
-      })}
-      {orb ? (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
-          {/* 旁边的文字已经说了当前在做什么，读屏再念一遍 orb 只是重复。 */}
-          <ThinkingOrb state={orb} size={20} theme="auto" aria-hidden="true" />
-          <span>{session.phaseLabel}</span>
+    <div className="workspace-stream" aria-label="对话消息">
+      {renderStream(blocks, running, last)}
+    </div>
+  );
+}
+
+function renderStream(blocks: Block[], running: boolean, last: Block | undefined): ReactNode[] {
+  const rows: { id: string; kind: "user" | "assistant"; nodes: ReactNode[] }[] = [];
+  let turn: ReactNode[] = [];
+  let turnId = "";
+  const pushTurn = () => {
+    if (!turn.length) return;
+    rows.push({ id: turnId, kind: "assistant", nodes: turn });
+    turn = [];
+  };
+  const pushPiece = (id: string, node: ReactNode) => {
+    if (!turn.length) turnId = id;
+    turn.push(node);
+  };
+  let process: Block[] = [];
+  const flush = () => {
+    if (!process.length) return;
+    const tools = process.filter((block) => block.kind === "tool").length;
+    const live = running && process.some((block) => block === last);
+    const spent = processElapsed(process) ?? 0;
+    pushPiece(process[0].id, <ProcessRun key={process[0].id} blocks={process} tools={tools} spent={spent} live={live} />);
+    process = [];
+  };
+  for (const block of blocks) {
+    if (block.kind === "thought" || block.kind === "tool") {
+      process.push(block);
+      continue;
+    }
+    flush();
+    if (block.kind === "user") {
+      pushTurn();
+      rows.push({
+        id: block.id,
+        kind: "user",
+        nodes: [
+          <MessageContent key={block.id} block={block} fromUser />,
+        ],
+      });
+      continue;
+    }
+    if (block.kind === "system") {
+      const text = block.text === "原模型已下线。已建立新的 DeepSeek 引擎会话，先前消息仍可查看，新会话的上下文从本轮开始。"
+        ? "当前配置中找不到旧会话使用的模型，已用当前模型继续。先前消息仍可查看，模型上下文从本轮开始。"
+        : block.text;
+      pushPiece(block.id, (
+        <aside key={block.id} aria-label="系统提示"
+          className="flex items-start gap-2 rounded-[var(--radius-control)] border border-border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          <AppIcon name="info" size={14} className="mt-0.5 shrink-0" aria-hidden />
+          <p>{text}</p>
+        </aside>
+      ));
+      continue;
+    }
+    pushPiece(
+      block.id,
+      <MessageContent key={block.id} block={block} streaming={running && block === last} />,
+    );
+  }
+  flush();
+  pushTurn();
+  return rows.map((row) => (
+    <div key={row.id} className={row.kind === "user" ? "workspace-user" : "workspace-turn"}>
+      {row.nodes}
+    </div>
+  ));
+}
+
+const messageDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+
+function MessageContent({ block, fromUser = false, streaming = false }: { block: Block; fromUser?: boolean; streaming?: boolean }) {
+  const { copied, copy, failure } = useCopyFeedback();
+  const timestamp = block.completedAt ?? block.startedAt;
+  const date = typeof timestamp === "number" ? new Date(timestamp) : null;
+  return (
+    <article className="conversation-message-row" aria-label={fromUser ? "你的消息" : "助手回复"}>
+      <div className={fromUser ? "workspace-user-bubble" : "workspace-reply"}>
+        {streaming ? <ResponseStream text={block.text} /> : <MessageMarkdown text={block.text} />}
+      </div>
+      {!streaming && <footer className="conversation-message-actions">
+        <Tooltip asChild content={failure || (copied ? "已复制" : "复制消息")}>
+          <Button type="button" variant="ghost" size="icon-xs"
+            aria-label={copied ? "已复制" : "复制消息"} onClick={() => void copy(block.text)}
+            icon={<AppIcon name={copied ? "check" : "copy"} size={13} />} />
+        </Tooltip>
+        {failure && <span role="alert">{failure}</span>}
+        {!fromUser && date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{messageDate.format(date)}</time>}
+      </footer>}
+    </article>
+  );
+}
+
+function ProcessRun({ blocks, tools, spent, live }: { blocks: Block[]; tools: number; spent: number; live: boolean }) {
+  const [expanded, setExpanded] = useState<boolean>();
+  const open = expanded ?? live;
+  const detailId = useId();
+  const last = blocks[blocks.length - 1];
+  const timing = formatDuration(spent);
+  return (
+    <section className={`fl-run${open ? " is-open" : ""}${live ? " is-live" : ""}`}>
+      <button type="button" className="fl-run-summary" aria-controls={detailId} aria-expanded={open} onClick={() => setExpanded(!open)}>
+        <AppIcon name={open ? "chevron-down" : "chevron-right"} size={14} />
+        <b>执行过程 · {tools} 步</b>
+        {timing ? <span className="fl-run-time"><AppIcon name="clock" size={13} />{timing}</span> : null}
+      </button>
+      {open ? (
+        <div id={detailId} className="fl-run-body">
+          {blocks.map((block) => block.kind === "thought"
+            ? <ThoughtBlock key={block.id} text={block.text} running={live && block === last} startedAt={block.startedAt} completedAt={block.completedAt} />
+            : <ToolStep key={block.id} text={block.text} tool={block.tool} />)}
         </div>
       ) : null}
-      {session.permission ? <PermissionCard permission={session.permission} onAnswer={onAnswer} /> : null}
-    </div>
+    </section>
   );
 }
 
@@ -84,89 +151,195 @@ interface Block {
   kind: string;
   id: string;
   text: string;
+  tool?: ChatMessage["tool"];
+  startedAt?: number | null;
+  completedAt?: number | null;
 }
 
-function toBlocks(messages: ChatMessage[], hideLiveTool: boolean): Block[] {
+function toBlocks(messages: ChatMessage[]): Block[] {
   const blocks: Block[] = [];
   for (const message of messages) {
-    if (!message.text) continue;
-    if (hideLiveTool && message.kind === "tool") continue;
+    if (!message.text && !message.tool) continue;
     const previous = blocks[blocks.length - 1];
-    if (message.kind === "thought" && previous?.kind === "thought") {
+    if (message.kind === "thought" && previous?.kind === "thought" && !previous.tool) {
       previous.text += message.text;
+      previous.completedAt = message.completedAt ?? previous.completedAt;
       continue;
     }
-    blocks.push({ kind: message.kind, id: message.id, text: message.text });
+    blocks.push({
+      kind: message.kind,
+      id: message.id,
+      text: message.text,
+      tool: message.tool,
+      startedAt: message.tool?.startedAt ?? message.startedAt,
+      completedAt: message.tool?.completedAt ?? message.completedAt,
+    });
   }
   return blocks;
 }
 
-function ThoughtBlock({ text, running }: { text: string; running: boolean }) {
-  // 跑到一半时先展开，让用户看得见引擎在想什么；跑完了收起主动权交给用户。
-  const [open, setOpen] = useState(running);
+function blockElapsed(block: Block): number {
+  if (typeof block.tool?.durationMs === "number") return block.tool.durationMs;
+  if (typeof block.startedAt === "number" && typeof block.completedAt === "number" && block.completedAt >= block.startedAt) {
+    return block.completedAt - block.startedAt;
+  }
+  return 0;
+}
+
+function formatDuration(durationMs: number | null | undefined): string | null {
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return null;
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
+  const seconds = durationMs / 1000;
+  if (seconds < 60) return `${seconds >= 10 ? Math.round(seconds) : Math.round(seconds * 10) / 10}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes}m ${rest}s`;
+}
+
+function processElapsed(blocks: Block[]): number | null {
+  const starts = blocks.flatMap((block) => typeof block.startedAt === "number" ? [block.startedAt] : []);
+  const ends = blocks.flatMap((block) => typeof block.completedAt === "number" ? [block.completedAt] : []);
+  if (starts.length > 0 && ends.length > 0) {
+    const span = Math.max(...ends) - Math.min(...starts);
+    if (span > 0) return span;
+  }
+  const sum = blocks.reduce((total, block) => total + blockElapsed(block), 0);
+  return sum > 0 ? sum : null;
+}
+
+function parseTool(text: string) {
+  const [header, ...sections] = text.split(/\n§(params|out|fail)\n/);
+  const [headline, ...output] = header.split("\n");
+  const values = new Map<string, string>();
+  for (let index = 0; index < sections.length; index += 2) {
+    values.set(sections[index], sections[index + 1]);
+  }
+  return {
+    headline: headline.trim() || "工具",
+    params: values.get("params")?.trim() ?? "",
+    failed: values.has("fail") || headline.endsWith(" · 失败"),
+    output: values.get("fail") || values.get("out") || output.join("\n"),
+  };
+}
+
+function ToolStep({ text, tool }: { text: string; tool?: ChatMessage["tool"] }) {
+  const detailId = useId();
+  const paramsId = useId();
+  const legacy = tool ? null : parseTool(text);
+  const headline = tool?.label || legacy?.headline || "工具";
+  const state = tool?.state === "failed" || legacy?.failed ? "error"
+    : tool?.state === "running" || tool?.state === "interrupted" ? tool.state : "done";
+  const description = tool?.description?.trim();
+  const rawOutput = tool?.output ?? legacy?.output ?? "";
+  const output = rawOutput.trim() && rawOutput.trim() !== description ? rawOutput : "";
+  const input = tool?.input;
+  const serializedInput = typeof input === "string" ? input : JSON.stringify(input ?? {}, null, 2);
+  const params = tool?.command ? tool.title : legacy?.params || (serializedInput === "{}" ? "" : serializedInput);
+  const hasDetails = Boolean(params || output);
+  const [expanded, setExpanded] = useState<boolean>();
+  const open = hasDetails && (expanded ?? false);
+  const [paramsOpen, setParamsOpen] = useState(false);
+  const lines = output ? output.trimEnd().split("\n").length : 0;
+  const timing = formatDuration(tool?.durationMs);
+  const summary = (
+    <>
+      <span className="fl-step-icon" aria-hidden="true">
+        {state === "running" ? <Spinner size={14} /> : <AppIcon name={toolIcon(tool?.icon || tool?.name || headline)} size={14} />}
+      </span>
+      <span className="fl-tool-label">
+        <b>{headline}</b>
+        {description && <span className="fl-tool-desc">{description}</span>}
+      </span>
+      <span className="fl-tool-meta">
+        {state === "error" && <small>失败</small>}
+        {state === "interrupted" && <small>已中断</small>}
+        {timing && <small>{timing}</small>}
+        {lines > 0 && <small>{lines} 行</small>}
+      </span>
+      {hasDetails && <AppIcon name={open ? "chevron-down" : "chevron-right"} size={14} className="fl-disclosure" />}
+    </>
+  );
   return (
-    <div className="flex flex-col gap-1">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        className="inline-flex w-fit items-center gap-1 rounded-full text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        <AppIcon name={open ? "chevron-down" : "chevron-right"} className="size-3" aria-hidden="true" />
-        {running ? "正在思考" : "思考过程"}
-      </button>
+    <div className="fl-tool" data-state={state} aria-busy={state === "running"}>
+      <Tooltip asChild content={description ? `${headline} · ${description}` : headline}>
+        {hasDetails ? (
+          <button type="button" className="fl-tool-summary" aria-expanded={open} aria-controls={detailId} onClick={() => setExpanded(!open)}>
+            {summary}
+          </button>
+        ) : <div className="fl-tool-summary">{summary}</div>}
+      </Tooltip>
       {open ? (
-        <p className="max-w-2xl whitespace-pre-wrap border-l border-border pl-3 text-xs leading-relaxed text-muted-foreground">
-          {text}
-        </p>
+        <div id={detailId} className="fl-tool-body">
+          {params ? (
+            <div className="fl-params">
+              <button type="button" className="fl-params-summary" aria-expanded={paramsOpen} aria-controls={paramsId} onClick={() => setParamsOpen((value) => !value)}>
+                <AppIcon name={paramsOpen ? "chevron-down" : "chevron-right"} size={13} className="fl-disclosure" />
+                参数
+              </button>
+              {paramsOpen ? <pre id={paramsId} className="fl-tool-output" data-terminal={tool?.command || undefined} tabIndex={0}><code>{params}</code></pre> : null}
+            </div>
+          ) : null}
+          {output ? <pre className="fl-tool-output" data-terminal={tool?.command || undefined} tabIndex={0}><code>{output}</code></pre> : null}
+        </div>
       ) : null}
     </div>
   );
 }
 
-function PermissionCard({
-  permission,
-  onAnswer,
+function toolIcon(name: string): "search" | "globe" | "terminal" | "file-pen" | "file-text" | "clipboard-list" | "folder" | "wrench" {
+  if (name === "search" || name === "globe" || name === "terminal" || name === "file-pen" || name === "file-text" || name === "clipboard-list" || name === "folder") {
+    return name;
+  }
+  const tool = name.split("(")[0]?.trim().toLowerCase() ?? "";
+  if (/search|grep|find|glob/.test(tool)) return "search";
+  if (/fetch|web|http/.test(tool)) return "globe";
+  if (/shell|bash|powershell|terminal|exec/.test(tool)) return "terminal";
+  if (/write|edit|patch/.test(tool)) return "file-pen";
+  if (/read|file|list/.test(tool)) return "file-text";
+  if (/plan/.test(tool)) return "clipboard-list";
+  return "wrench";
+}
+
+function ThoughtBlock({
+  text,
+  running,
+  startedAt,
+  completedAt,
 }: {
-  permission: Session["permission"] & object;
-  onAnswer: (choice: "allow" | "deny") => void;
+  text: string;
+  running: boolean;
+  startedAt?: number | null;
+  completedAt?: number | null;
 }) {
-  const [choice, setChoice] = useState<"allow" | "deny" | null>(null);
-  const sent = useRef(false);
-
-  useEffect(() => {
-    setChoice(null);
-    sent.current = false;
-  }, [permission.id]);
-
+  const [expanded, setExpanded] = useState<boolean>();
+  const open = expanded ?? running;
+  const detailId = useId();
+  const timing = formatDuration(
+    typeof startedAt === "number" && typeof completedAt === "number" ? completedAt - startedAt : null,
+  );
   return (
-    <DistortionWave
-      revealed={choice !== null}
-      type="vertical"
-      palette="mono"
-      className="max-w-xl"
-      style={{ borderRadius: 14 }}
-      onFinish={(revealed) => {
-        if (revealed && choice && !sent.current) {
-          sent.current = true;
-          onAnswer(choice);
-        }
-      }}
-      revealedContent={(
-        <UICard className="bg-card p-4 text-sm text-foreground">
-          {choice === "allow" ? "已允许本次" : "已拒绝"} · {permission.path}
+    <div className={`fl-thought${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        onClick={() => setExpanded(!open)}
+        aria-controls={detailId}
+        aria-expanded={open}
+        className="fl-thought-summary"
+      >
+        <span className="fl-step-icon" data-thinking={running || undefined} aria-hidden="true">
+          <AppIcon name="brand" size={14} />
+        </span>
+        <span>
+          {running ? "思考中" : "思考过程"} · {text.trim().length} 字
+          {timing ? ` · ${timing}` : ""}
+        </span>
+        <AppIcon name={open ? "chevron-down" : "chevron-right"} size={13} className="fl-disclosure" />
+      </button>
+      {open ? (
+        <UICard id={detailId} className="fl-thought-body" tabIndex={0} aria-label="思考详情">
+          {running ? <ResponseStream text={text} /> : <MessageMarkdown text={text} />}
         </UICard>
-      )}
-    >
-      <UICard className="bg-card p-4">
-        <div className="text-sm font-medium text-foreground">需要授权</div>
-        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{permission.detail}</p>
-        <p className="mt-2 font-mono text-xs text-foreground">{permission.path}</p>
-        <div className="mt-4 flex gap-2">
-          <Button variant="primary" onClick={() => setChoice("allow")}>允许本次</Button>
-          <Button onClick={() => setChoice("deny")}>拒绝</Button>
-        </div>
-      </UICard>
-    </DistortionWave>
+      ) : null}
+    </div>
   );
 }

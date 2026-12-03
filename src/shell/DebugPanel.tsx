@@ -13,9 +13,13 @@ import { agentMode, chatEngines } from "../pages/settings/agentMode";
 export function DebugPanel({
   preview,
   onPreviewChange,
+  permissionPreview,
+  onPermissionPreviewChange,
 }: {
   preview: boolean;
   onPreviewChange: (enabled: boolean) => void;
+  permissionPreview: boolean;
+  onPermissionPreviewChange: (enabled: boolean) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
@@ -88,7 +92,7 @@ export function DebugPanel({
         `对话页可选引擎 ${chat.length} 个：${chat.map((engine) => engine.name).join("、") || "无"}`,
         ...snapshot.engines
           .filter((engine) => chat.every((item) => item.id !== engine.id))
-          .map((engine) => `不在对话页 · ${engine.name}：${agentMode(engine) === "cli" ? "设为 CLI" : engine.detail}`),
+          .map((engine) => `不在对话页 · ${engine.name}：${engine.supportsChat && agentMode(engine) === "cli" ? "未启用" : engine.detail}`),
       ];
       if (snapshot.sessions.length === 0) {
         output.push("还没有会话，先在对话页发一条消息");
@@ -153,7 +157,7 @@ export function DebugPanel({
         if (path && !engine.supportsChat) {
           return `${engine.name}：已在本机（${path}），本应用只接了 CLI/应用`;
         }
-        const how = engine.installKind === "npm" ? "npm 一键安装" : "手动安装";
+        const how = engine.installKind === "npm" ? "npm 安装" : "WinGet 安装";
         const hint = engine.installHint ? ` · ${engine.installHint}` : "";
         return `${engine.name}：${how}${hint}`;
       });
@@ -175,6 +179,10 @@ export function DebugPanel({
       <label className="desktop-debug-option">
         <UICheckbox checked={preview} onCheckedChange={(checked) => onPreviewChange(checked === true)} />
         <span>对话导航内容</span>
+      </label>
+      <label className="desktop-debug-option">
+        <UICheckbox checked={permissionPreview} onCheckedChange={(checked) => onPermissionPreviewChange(checked === true)} />
+        <span>工具授权</span>
       </label>
       <p className="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">引擎自检</p>
       <div className="grid grid-cols-2 gap-1">

@@ -7,16 +7,38 @@ export interface Engine {
   detail: string;
   installKind: string;
   installHint: string;
-  installUrl: string | null;
   supportsChat: boolean;
   cliPath: string | null;
   appPath: string | null;
+}
+
+/** Orca journal 的 tool-call 行。标题由后端按工具类别现算，命令和输出分开存。 */
+export interface ToolCall {
+  name: string;
+  callId: string;
+  state: "running" | "completed" | "failed" | string;
+  verb: string | null;
+  label: string;
+  target: string;
+  title: string;
+  command: boolean;
+  icon: string;
+  input: unknown;
+  output: string | null;
+  durationMs: number | null;
+  exitCode: number | null;
+  description: string | null;
+  startedAt: number | null;
+  completedAt: number | null;
 }
 
 export interface ChatMessage {
   id: string;
   kind: string;
   text: string;
+  tool?: ToolCall | null;
+  startedAt?: number | null;
+  completedAt?: number | null;
 }
 
 export interface Permission {
@@ -31,6 +53,7 @@ export interface Choice {
   value: string;
   label: string;
   group: string | null;
+  groupId?: string | null;
   description: string | null;
 }
 

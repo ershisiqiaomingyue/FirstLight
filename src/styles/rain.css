@@ -2,19 +2,43 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+:root[data-theme] {
+  --destructive: 354 63% 44%;
+  --destructive-ink: #ed7378;
+  --destructive-foreground: 0 0% 100%;
+}
+
+:root[data-theme="light"] {
+  --destructive-ink: #a92d3b;
+}
+
+.firstlight-toast[data-sonner-toast][data-styled="true"] [data-description] {
+  color: hsl(var(--muted-foreground));
+}
+
+.firstlight-toast[data-type="error"] [data-icon] {
+  color: var(--destructive-ink);
+}
+
 @layer base {
   :root {
+    --composer-surface-tone: 43%;
+    --composer-sheen-tone: 2%;
+    --composer-edge-tone: 5%;
     --desktop-rail: hsl(var(--background));
-    --desktop-content-surface: color-mix(in srgb, hsl(var(--secondary)) 26%, var(--desktop-rail));
+    --desktop-content-surface: color-mix(in srgb, hsl(var(--secondary)) 46%, var(--desktop-rail));
     --desktop-selection: hsl(var(--secondary));
     --bot-menu-surface: color-mix(in srgb, hsl(var(--popover)) 50%, var(--desktop-selection));
     --bot-menu-highlight: var(--desktop-selection);
     --bot-menu-switch-off: color-mix(in srgb, hsl(var(--border)) 66%, hsl(var(--muted-foreground)));
     --bot-menu-switch-on: hsl(var(--primary));
-    --composer-surface: color-mix(in srgb, hsl(var(--secondary)) 57%, var(--desktop-content-surface));
+    --composer-surface: color-mix(in srgb, hsl(var(--secondary)) var(--composer-surface-tone), var(--desktop-content-surface));
+    --conversation-tool-surface: color-mix(in srgb, hsl(var(--secondary)) 68.18%, var(--desktop-rail));
+    --conversation-danger-ink: var(--destructive-ink);
     --composer-glass: color-mix(in srgb, var(--composer-surface) 82%, transparent);
-    --composer-edge: color-mix(in srgb, hsl(var(--foreground)) 12%, transparent);
-    --composer-sheen: color-mix(in srgb, hsl(var(--foreground)) 5%, transparent);
+    --composer-edge: color-mix(in srgb, hsl(var(--foreground)) var(--composer-edge-tone), transparent);
+    --composer-sheen: color-mix(in srgb, hsl(var(--foreground)) var(--composer-sheen-tone), transparent);
     --composer-action-surface: hsl(var(--secondary));
     --composer-action-foreground: hsl(var(--secondary-foreground));
     --composer-action-border: hsl(var(--border));
@@ -23,6 +47,15 @@
     --composer-action-ready-border: color-mix(in srgb, var(--composer-action-border) 80%, var(--composer-action-foreground));
     --composer-action-disabled-foreground: hsl(var(--muted-foreground));
     --composer-action-focus: hsl(var(--ring));
+    --composer-control-hover: color-mix(in srgb, var(--composer-action-surface) 94%, var(--composer-action-foreground));
+    --composer-control-highlight: color-mix(in srgb, var(--composer-action-foreground) 4%, transparent);
+  }
+
+  :root[data-theme="light"] {
+    --desktop-content-surface: color-mix(in srgb, hsl(var(--secondary)) 26%, var(--desktop-rail));
+    --composer-surface-tone: 57%;
+    --composer-sheen-tone: 5%;
+    --composer-edge-tone: 12%;
   }
 
   html,

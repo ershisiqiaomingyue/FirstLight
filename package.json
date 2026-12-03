@@ -19,6 +19,10 @@
     "rain-ui": "file:../../rain-ui",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-markdown": "10.1.0",
+    "rehype-highlight": "7.0.2",
+    "remark-gfm": "4.0.1",
+    "sonner": "^2.0.8",
     "thinking-orbs": "0.3.2"
   },
   "devDependencies": {

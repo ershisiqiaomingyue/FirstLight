@@ -254,18 +254,20 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workspace-session {
+.workspace-project .workspace-session {
   width: 100%;
   min-height: 44px;
   height: auto;
   justify-content: flex-start;
-  padding-block: 4px;
+  gap: 6px;
+  padding-inline: 2px;
 }
 
 .workspace-session-status {
   display: grid;
-  flex: 0 0 20px;
-  height: 20px;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
   place-items: center;
 }
 
@@ -335,11 +337,27 @@
 }
 
 .workspace-project ul {
+  --session-gap: 6px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--session-gap);
   margin-top: 4px;
-  margin-left: 10px;
+}
+
+.workspace-project > ul > li + li {
+  position: relative;
+}
+
+.workspace-project > ul > li + li::before {
+  position: absolute;
+  inset-block-start: calc(var(--session-gap) / -2);
+  inset-inline: 0;
+  width: min(56px, 40%);
+  height: 1px;
+  margin-inline: auto;
+  background: hsl(var(--border));
+  pointer-events: none;
+  content: "";
 }
 
 .workspace-preview-project > summary {

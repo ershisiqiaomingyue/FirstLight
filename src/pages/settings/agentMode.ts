@@ -51,12 +51,7 @@ export function subscribeAgentModes(notify: () => void): () => void {
   };
 }
 
-/** 选择器里能选的方式：不支持对话的引擎只能给 CLI。 */
-export function agentModeChoices(engine: Engine): AgentMode[] {
-  return engine.supportsChat ? ["chat", "cli"] : ["cli"];
-}
-
-/** 对话页只列出被设为「对话」的引擎。 */
+/** 沿用已保存的 chat / cli 值；开关只控制应用内的新对话入口。 */
 export function chatEngines(engines: Engine[]): Engine[] {
-  return engines.filter((engine) => agentMode(engine) === "chat");
+  return engines.filter((engine) => engine.supportsChat && agentMode(engine) === "chat");
 }

@@ -1,7 +1,7 @@
 import {
   AppIcon, Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem,
-  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Tooltip,
 } from "rain-ui";
 
 const sorts = { manual: "手动", recent: "最近活动", name: "名称" } as const;
@@ -18,9 +18,11 @@ export function BotSidebarOptionsMenu({ options, onChange }: {
 }) {
   return (
     <DropdownMenu>
+      <Tooltip asChild content="筛选 Bot">
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon-xs" icon={<AppIcon name="sliders" />} aria-label="筛选 Bot" />
       </DropdownMenuTrigger>
+      </Tooltip>
       <DropdownMenuContent side="right" align="start" sideOffset={8} className="bot-sidebar-menu w-72" aria-label="Bot 选项">
         <DropdownMenuLabel>Bot 选项</DropdownMenuLabel>
         <DropdownMenuSub>
@@ -70,9 +72,11 @@ export function BotSidebarOptionsMenu({ options, onChange }: {
 export function BotSidebarNewMenu({ onCreate }: { onCreate: (kind: "bot" | "group") => void }) {
   return (
     <DropdownMenu>
+      <Tooltip asChild content="添加 Bot">
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon-xs" icon={<AppIcon name="plus" />} aria-label="添加 Bot" />
       </DropdownMenuTrigger>
+      </Tooltip>
       <DropdownMenuContent side="right" align="start" sideOffset={8} className="bot-sidebar-menu w-44" aria-label="新增 Bot 或群组">
         <DropdownMenuSub>
           <DropdownMenuSubTrigger><AppIcon name="bot" aria-hidden="true" />新建 Bot</DropdownMenuSubTrigger>

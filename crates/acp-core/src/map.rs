@@ -187,6 +187,7 @@ fn map_tool_call(session_id: &str, call: &agent_client_protocol::v1::schema::Too
         "session_id": session_id,
         "call_id": call.tool_call_id.to_string(),
         "tool_name": tool_display_name(&call.name, &call.title),
+        "title": call.title.clone(),
         "input": call.raw_input.clone().unwrap_or_else(|| json!({ "title": call.title })),
     }))];
     // 有些引擎直接以完成状态上报 ToolCall:补一条结束事件。
@@ -226,8 +227,26 @@ fn map_tool_call_update(
                 fields.status == Some(ToolCallStatus::Failed),
             ))]
         }
-        // Pending / InProgress / None:进行中,不重复发 started。
-        _ => Vec::new(),
+        // Pending / InProgress：引擎若带了标题或已有输出，当成进度；什么都没有就先不发。
+        _ => {
+            let empty: Vec<ToolCallContent> = Vec::new();
+            let content = fields.content.as_deref().unwrap_or(&empty);
+            let output = tool_output_value(content, &fields.raw_output);
+            let title = fields.title.clone().unwrap_or_default();
+            let text = output.get("text").and_then(Value::as_str).unwrap_or("");
+            if title.is_empty() && text.is_empty() {
+                Vec::new()
+            } else {
+                vec![MappedEvent::Agent(json!({
+                    "type": "tool_call_progress",
+                    "session_id": session_id,
+                    "call_id": update.tool_call_id.to_string(),
+                    "tool_name": fields.name.clone().unwrap_or(title.clone()),
+                    "title": title,
+                    "output": output,
+                }))]
+            }
+        }
     }
 }
 
@@ -433,6 +452,29 @@ mod tests {
             MappedEvent::Agent(value) => {
                 assert_eq!(value["type"], "tool_call_finished");
                 assert_eq!(value["is_error"], false);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tool_call_update_in_progress_with_title_maps_to_progress() {
+        let update = AcpToolCallUpdate::new(
+            ToolCallId::new("call-1"),
+            {
+                let mut fields = ToolCallUpdateFields::default();
+                fields.status = Some(ToolCallStatus::InProgress);
+                fields.title = Some("检索南京天气".into());
+                fields.name = Some("WebSearch".into());
+                fields
+            },
+        );
+        let events = map_session_update("conv-1", &SessionUpdate::ToolCallUpdate(update));
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            MappedEvent::Agent(value) => {
+                assert_eq!(value["type"], "tool_call_progress");
+                assert_eq!(value["title"], "检索南京天气");
             }
             other => panic!("unexpected: {other:?}"),
         }

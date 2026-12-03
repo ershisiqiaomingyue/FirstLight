@@ -14,14 +14,14 @@ use std::time::Duration;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ClientCapabilities, ContentBlock, CreateElicitationRequest,
-    CreateElicitationResponse, ElicitationAction, InitializeRequest,
-    InitializeResponse, PermissionOptionId, PermissionOptionKind, ReadTextFileRequest,
-    ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionNotification, TextContent,
-    WriteTextFileRequest, WriteTextFileResponse,
+    CreateElicitationResponse, ElicitationAction, InitializeRequest, InitializeResponse,
+    PermissionOptionId, PermissionOptionKind, ReadTextFileRequest, ReadTextFileResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionNotification, TextContent, WriteTextFileRequest,
+    WriteTextFileResponse,
 };
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{Agent, AcpAgent, AcpAgentConfig, Client, UntypedMessage};
+use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, UntypedMessage};
 use tokio::sync::{oneshot, RwLock};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -129,7 +129,10 @@ impl EngineInfo {
         Self {
             protocol_version: response.protocol_version.to_string().parse().unwrap_or(1),
             agent_name: response.agent_info.as_ref().map(|info| info.name.clone()),
-            agent_version: response.agent_info.as_ref().map(|info| info.version.clone()),
+            agent_version: response
+                .agent_info
+                .as_ref()
+                .map(|info| info.version.clone()),
             supports_load_session: response.agent_capabilities.load_session,
             supports_resume_session: response
                 .agent_capabilities
@@ -294,7 +297,15 @@ impl EngineShared {
                     Ok(Ok(option_id)) if !option_id.is_empty() => Some(option_id),
                     _ => None,
                 };
-                let allowed = chosen.is_some();
+                let allowed = chosen.as_ref().is_some_and(|id| {
+                    request.options.iter().any(|option| {
+                        option.option_id.to_string() == *id
+                            && matches!(
+                                option.kind,
+                                PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
+                            )
+                    })
+                });
                 let outcome = match chosen {
                     Some(option_id) => RequestPermissionOutcome::Selected(
                         SelectedPermissionOutcome::new(PermissionOptionId::new(option_id)),
@@ -302,12 +313,12 @@ impl EngineShared {
                     None => RequestPermissionOutcome::Cancelled,
                 };
                 let _ = events.send(AcpSessionEvent::PermissionDecided { title, allowed });
-                return responder.respond(RequestPermissionResponse::new(outcome)).map_err(
-                    |error| AcpError::Rpc {
+                return responder
+                    .respond(RequestPermissionResponse::new(outcome))
+                    .map_err(|error| AcpError::Rpc {
                         method: "session/request_permission".into(),
                         message: error.to_string(),
-                    },
-                );
+                    });
             }
         }
         let allow = matches!(policy, Some(PermissionPolicy::ApproveFirst));
@@ -331,10 +342,7 @@ impl EngineShared {
             None => RequestPermissionOutcome::Cancelled,
         };
         if let Some(events) = events {
-            let _ = events.send(AcpSessionEvent::PermissionDecided {
-                title,
-                allowed,
-            });
+            let _ = events.send(AcpSessionEvent::PermissionDecided { title, allowed });
         }
         responder
             .respond(RequestPermissionResponse::new(outcome))
@@ -373,6 +381,9 @@ pub(crate) async fn spawn_engine(
             continue; // 预设里的空 env 表示「沿用引擎自身配置」。
         }
         config = config.env(key.clone(), value.clone());
+    }
+    for (key, value) in os_core::network::child_proxy_environment() {
+        config = config.env(key, value);
     }
     let engine_id = profile.id.clone();
     let agent = AcpAgent::new(config).with_debug(move |line, direction| {
@@ -542,9 +553,9 @@ pub(crate) async fn spawn_engine(
         settle_shared.shutdown.cancel();
         let mut sessions = settle_shared.sessions.write().await;
         for (_, entry) in sessions.drain() {
-            let _ = entry
-                .events
-                .send(AcpSessionEvent::Closed { reason: reason.clone() });
+            let _ = entry.events.send(AcpSessionEvent::Closed {
+                reason: reason.clone(),
+            });
         }
     });
 
@@ -553,7 +564,10 @@ pub(crate) async fn spawn_engine(
     //
     // 超时按启动方式分档:`npx -y <包>` 第一次会先下载包(几十 MB),30s 不够;
     // 本地已装好的 CLI 则不该等太久 —— 等太久只会把「不是 ACP 引擎」说成「卡住」。
-    let via_npx = profile.program.trim().eq_ignore_ascii_case(crate::profile::NPX_PROGRAM);
+    let via_npx = profile
+        .program
+        .trim()
+        .eq_ignore_ascii_case(crate::profile::NPX_PROGRAM);
     // 档案写了就用档案的(慢网络想放宽时改这里),否则按启动方式取默认。
     let startup_timeout = match profile.startup_timeout_secs {
         Some(secs) => std::time::Duration::from_secs(secs.max(1)),
@@ -592,11 +606,15 @@ pub(crate) async fn spawn_engine(
             )));
         }
     };
-    Ok(({
-        let (tx, rx) = oneshot::channel();
-        let _ = tx.send(Ok(info.clone()));
-        rx
-    }, shared, task))
+    Ok((
+        {
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(Ok(info.clone()));
+            rx
+        },
+        shared,
+        task,
+    ))
 }
 
 /// `fs/read_text_file`:路径必须落在会话工作区内(每会话一个写根,§5.2)。
@@ -612,10 +630,12 @@ async fn serve_read_text_file(
         entry.cwd.clone()
     };
     let path = resolve_session_path(&root, &request.path)?;
-    let bytes = tokio::fs::read(&path).await.map_err(|error| AcpError::Rpc {
-        method: "fs/read_text_file".into(),
-        message: format!("{}: {error}", path.display()),
-    })?;
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|error| AcpError::Rpc {
+            method: "fs/read_text_file".into(),
+            message: format!("{}: {error}", path.display()),
+        })?;
     let content = String::from_utf8_lossy(&bytes).into_owned();
     if let Some(line) = request.line {
         let start = line.saturating_sub(1) as usize;

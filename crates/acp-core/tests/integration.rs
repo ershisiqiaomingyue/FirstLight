@@ -330,8 +330,9 @@ async fn permission_asks_wait_for_the_user() {
             .unwrap()
     );
     let mut denied = false;
+    let mut finished = false;
     for _ in 0..100 {
-        if denied {
+        if denied && finished {
             break;
         }
         match timeout(Duration::from_secs(10), events.recv())
@@ -345,10 +346,12 @@ async fn permission_asks_wait_for_the_user() {
                     denied = text.contains("cancelled");
                 }
             }
+            AcpSessionEvent::PromptFinished(_) => finished = true,
             _ => {}
         }
     }
     assert!(denied, "an empty answer must be reported as cancelled");
+    assert!(finished, "the mock prompt must finish");
 
     // 已经结束的请求再答一次:返回 false,界面据此提示而不是报错。
     assert!(
@@ -357,6 +360,19 @@ async fn permission_asks_wait_for_the_user() {
             .await
             .unwrap()
     );
+
+    manager.prompt("mock", "conv-perm", "[[ask]] 等待时停止".into()).await.unwrap();
+    let (request_id, _) = timeout(Duration::from_secs(5), next_ask(&mut events)).await.unwrap();
+    manager.cancel("mock", "conv-perm").await.unwrap();
+    assert!(manager.respond_permission("mock", &request_id, "").await.unwrap());
+    let allowed = timeout(Duration::from_secs(5), async {
+        loop {
+            if let AcpSessionEvent::PermissionDecided { allowed, .. } = events.recv().await.unwrap() {
+                break allowed;
+            }
+        }
+    }).await.unwrap();
+    assert!(!allowed, "stopping while permission is pending must not authorize the tool");
 
     let _ = std::fs::remove_dir_all(&cwd);
 }

@@ -78,24 +78,17 @@ pub enum InstallMethod {
     ///
     /// 拆成两条命令只会让「一键安装」变成两次等待、两个失败点：适配器装上了但
     /// 本体没装，界面上还是「未安装」，用户不知道到底哪一步没成。
-    Npm {
-        packages: &'static [&'static str],
-    },
-    /// 只能人工去官网装（Electron 应用、没上 npm 的 CLI）。
-    ///
-    /// 二级、三级那几家都落在这一档，不是懒得接：2026-12-03 逐个查过 npm 上像那么
-    /// 回事的名字——`kimi-cli` 是 0.0.2 的空壳、`zcode` 是 0.0.1、`grok-cli` 挂在
-    /// 无关的 whitesmith 名下、`@workbuddy/cli` 也不是官方——把它们写进一键安装，
-    /// 用户装到的是别人的包。名字没确认是官方发布之前，这一档不许改成 `Npm`。
-    Manual { url: &'static str },
+    Npm { packages: &'static [&'static str] },
+    /// 通过 Windows Package Manager 的已核实包 ID 安装厂商分发。
+    Winget { id: &'static str },
 }
 
 impl InstallMethod {
-    /// 要装的 npm 包（`Manual` 没有）。
+    /// 要装的 npm 包。
     pub fn packages(self) -> &'static [&'static str] {
         match self {
             InstallMethod::Npm { packages } => packages,
-            InstallMethod::Manual { .. } => &[],
+            InstallMethod::Winget { .. } => &[],
         }
     }
 }
@@ -147,7 +140,10 @@ static CATALOG: [AgentEntry; 10] = [
         cli_required: &[],
         app_dirs: &["AnthropicClaude", "Claude"],
         install: InstallMethod::Npm {
-            packages: &["@anthropic-ai/claude-code", "@agentclientprotocol/claude-agent-acp"],
+            packages: &[
+                "@anthropic-ai/claude-code",
+                "@agentclientprotocol/claude-agent-acp",
+            ],
         },
         notes: "通过 Claude Agent SDK 的 ACP 适配器接入，支持会话内切换思考强度。",
     },
@@ -190,8 +186,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["grok"],
         cli_required: &[],
         app_dirs: &[],
-        install: InstallMethod::Manual {
-            url: "https://x.ai/cli",
+        install: InstallMethod::Winget {
+            id: "xAI.GrokBuild",
         },
         notes: "本机未安装，入口命令还没核实，先只登记。",
     },
@@ -204,8 +200,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["workbuddy"],
         cli_required: &[],
         app_dirs: &["WorkBuddy"],
-        install: InstallMethod::Manual {
-            url: "https://workbuddy.ai",
+        install: InstallMethod::Winget {
+            id: "Tencent.WorkBuddy",
         },
         notes: "本机未安装，入口命令还没核实，先只登记。",
     },
@@ -218,8 +214,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["kimi"],
         cli_required: &[],
         app_dirs: &["Kimi"],
-        install: InstallMethod::Manual {
-            url: "https://kimi.moonshot.cn",
+        install: InstallMethod::Npm {
+            packages: &["@moonshot-ai/kimi-code"],
         },
         notes: "本机未安装，入口命令还没核实，先只登记。",
     },
@@ -232,8 +228,8 @@ static CATALOG: [AgentEntry; 10] = [
         cli: &["qoder"],
         cli_required: &[],
         app_dirs: &["Qoder"],
-        install: InstallMethod::Manual {
-            url: "https://qoder.com",
+        install: InstallMethod::Winget {
+            id: "Alibaba.Qoder",
         },
         notes: "以桌面应用为主，本机未安装。",
     },
@@ -242,14 +238,14 @@ static CATALOG: [AgentEntry; 10] = [
         label: "ZCode",
         vendor: "Zhipu",
         tier: Tier::Tertiary,
-        integration: Integration::CliOnly,
+        integration: Integration::AppOnly,
         cli: &["zcode"],
         cli_required: &[],
-        app_dirs: &[],
-        install: InstallMethod::Manual {
-            url: "https://z.ai",
+        app_dirs: &["ZCode"],
+        install: InstallMethod::Winget {
+            id: "ZhipuAI.ZCode",
         },
-        notes: "本机未安装，入口命令还没核实，先只登记。",
+        notes: "支持探测桌面安装，通过 WinGet 安装和更新。",
     },
     AgentEntry {
         id: "gemini",
@@ -270,9 +266,7 @@ static CATALOG: [AgentEntry; 10] = [
         label: "opencode",
         vendor: "SST",
         tier: Tier::Optional,
-        integration: Integration::Acp {
-            preset: "opencode",
-        },
+        integration: Integration::Acp { preset: "opencode" },
         cli: &["opencode"],
         cli_required: &[],
         app_dirs: &[],
@@ -362,10 +356,10 @@ mod tests {
                     entry.id
                 );
             }
-            if let InstallMethod::Manual { url } = entry.install {
+            if let InstallMethod::Winget { id } = entry.install {
                 assert!(
-                    url.starts_with("http"),
-                    "{} 声明了手动安装却没给链接：{url:?}",
+                    id.contains('.') && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')),
+                    "{} 的 WinGet 包 ID 不合法：{id:?}",
                     entry.id
                 );
             }

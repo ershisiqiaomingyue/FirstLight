@@ -18,7 +18,7 @@ test("prompt beams follow send readiness, play, pause and reduced motion", () =>
 
 test("orb follows the active step and hides on a permission card", () => {
   assert.equal(visibleOrb("tool", "searching"), "searching");
-  assert.equal(visibleOrb("waiting_permission", "breathing"), null);
+  assert.equal(visibleOrb("waiting_permission", "breathing"), "listening");
   assert.equal(visibleOrb("completed", "composing"), null);
   assert.equal(visibleOrb("composing", "nope"), "working");
 });

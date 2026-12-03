@@ -1,0 +1,280 @@
+/* Interrupted turns remain stopped until the user explicitly continues. */
+
+/* Reasoning updates cannot resize the conversation until explicitly expanded.
+   这一行和执行行是同一列里的兄弟：左内边距、图标位、间距全部照抄执行行
+   （padding-inline 0 + 18px 图标位 + 7px 间距），两行的图标和文字才落在同一条竖线上。 */
+html[data-theme] .conversation-page .agent-reasoning-preview{
+  display: flex;
+  flex: 0 0 24px;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  color: hsl(var(--muted-foreground));
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  font-size: var(--fs-label);
+  line-height: 24px;
+  text-align: left;
+  cursor: pointer;
+}
+/* 组里的思考行不加自己的左内边距：执行行看着在 conversation-execution.css 里声明了
+   padding-inline: 8px，但 conversation-surfaces.css（在 conversation.css 之后加载）
+   用 padding: 0 把它清了，执行行的图标实际贴齐详情区内容框。思考行要同列就只能也是 0。 */
+.agent-reasoning-preview > span:not(.agent-activity-status){
+  position: relative;
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* 图标位由 ToolActivityStatus 提供（和执行行同一套尺寸），这里只管箭头 */
+.agent-reasoning-preview > .agent-reasoning-chevron{ flex: 0 0 auto; opacity: 0.45; color: color-mix(in srgb, hsl(var(--muted-foreground)) 78%, hsl(var(--background))); }
+.agent-reasoning-preview[aria-expanded="true"] > .agent-reasoning-chevron{ opacity: 1; }
+/* 思考中：那颗思考符号自己转整圈，同时呼吸到 1.2 倍（常态尺寸就是最小的那一档）。
+   转半圈再转回来会看不出动——图形左右对称，180° 时和原点几乎一样；整圈匀速才读得出「在想」。
+   旋转画在 svg 上、呼吸画在 18px 图标位上，两个 transform 分属两个元素，不互相覆盖。 */
+@keyframes agent-thinking-turn{
+  to { transform: rotate(360deg); }
+}
+@keyframes agent-thinking-breathe{
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.2); }
+}
+/* 图标位 18px、图形 14px，转起来的对角线约 19.8px 比格子大——放开 overflow，
+   否则四个角会被裁掉一小块。 */
+html[data-theme] .conversation-page .agent-activity-status.is-thinking{
+  overflow: visible;
+  animation: agent-thinking-breathe 1.8s ease-in-out infinite;
+}
+html[data-theme] .conversation-page .agent-activity-status.is-thinking > svg{
+  transform-origin: 50% 50%;
+  animation: agent-thinking-turn 2.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  html[data-theme] .conversation-page .agent-activity-status.is-thinking,
+  html[data-theme] .conversation-page .agent-activity-status.is-thinking > svg{ animation: none; }
+}
+.agent-reasoning-entry{ min-width: 0; width: 100%; }
+/* 过程组里「此刻正在执行」的那一行：组头说的就是这一句，跑完之前它挂在组里最下面
+   （跑完才换成「刚才主要做了哪些动作」）。列宽规则照抄思考行与执行行，三行图标对齐。 */
+html[data-theme] .conversation-page .agent-process-live{
+  display: flex;
+  flex: 0 0 24px;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  overflow: hidden;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-label);
+  line-height: 24px;
+}
+.agent-process-live > span{
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  animation: reasoning-text-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .agent-process-live > span{ animation: none; }
+}
+/* 过程组头是这一段的标题，不是一条可以「选中」的执行行：hover 不铺底色，
+   只把文字提亮（提亮在 conversation-status.css 那条组头规则里），否则整行看着像被点中了。
+   这条要同时压过 composer 和 status 两处 `.agent-tool-group-summary:hover` 的底色。 */
+html[data-theme] .conversation-page .agent-process-group > .agent-tool-group-summary:hover{
+  background: transparent;
+}
+/* 「思考」这一行只是折叠开关，不是可点的按钮：库的 bare 档自带 hover 底色（--accent），
+   扫过就整行发蓝，看着像被选中。底色去掉，只留字色变深这一档反馈。
+   对手是库的 Tailwind 工具类（hover:bg-accent / focus-visible 也带底色），特异性和加载
+   顺序都压不住它，所以这里是 !important；选择器也不挂 .conversation-page —— 页脚那条实时
+   行是 portal 进来的，挂作用域万一漏到它就是"删了还在"。 */
+.agent-reasoning-preview:is(:hover, :active, :focus, :focus-visible, [aria-expanded="true"], [data-state]),
+.agent-reasoning-preview:is(:hover, :active, :focus, :focus-visible, [aria-expanded="true"], [data-state])::before,
+.agent-reasoning-preview:is(:hover, :active, :focus, :focus-visible, [aria-expanded="true"], [data-state])::after{
+  background: transparent !important;
+}
+/* 页脚承载它的那条槽（实时行槽 / 状态条）同样不许有底：思考行在页脚里是拉满宽度的，
+   槽只要有一层底色，看上去就是一整条横贯的淡色带，跟"行被 hover 上色"一模一样。 */
+html[data-theme] .conversation-page :is(.message-live-process, .message-processing-status){
+  background: transparent !important;
+}
+/* 展开后的详情卡左右要对齐：思考卡是满宽的，工具/命令卡原本多一层 12px 内边距和宽度上限，
+   看着比它窄一圈。同一层里统一成满宽，缩进只留给摘要那一行。 */
+html[data-theme] .conversation-page .agent-process-group .agent-command-detail{
+  width: 100%;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+/* The expanded thought stream is a library Card (tone="muted"), so only the
+   spacing and the scroll box are owned here. Card itself carries no padding —
+   that lives on card-header/body/footer — so this block supplies its own. */
+.agent-reasoning-card{ position: relative; margin: 4px 0 6px; }
+.agent-reasoning-detail{
+  max-height: 320px;
+  margin-top: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tool-scrollbar-thumb) transparent;
+}
+/* 「回到最新」只读者回翻过才出现；贴在卡片底缘，避免推高高度抖动。 */
+.agent-reasoning-jump{
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius-full);
+  background: hsl(var(--popover));
+  box-shadow: var(--shadow-popover);
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-label);
+  line-height: 1;
+  cursor: pointer;
+  animation: reasoning-jump-in 140ms ease-out;
+}
+.agent-reasoning-jump:hover{ color: hsl(var(--foreground)); }
+/* 焦点环用对话区既有那套 rgba，而不是 --focus-ring：后者是 box-shadow 值
+   （0 0 0 2px …），写进 outline 的 color 位会被整条丢弃、焦点提示静默消失。 */
+.agent-reasoning-jump:focus-visible{ box-shadow: var(--focus-ring); }
+/* 卡片本身可以 Tab 进入（键盘要能翻），但它是滚动容器，不该画一圈大框：
+   只在真正用键盘走到时给内描边，且贴在内侧不撑开高度。 */
+.agent-reasoning-detail:focus-visible{ box-shadow: inset 0 0 0 2px hsl(var(--ring) / 0.6); }
+.agent-reasoning-detail:focus:not(:focus-visible){ outline: none; }
+@keyframes reasoning-jump-in { from { opacity: 0; transform: translate(-50%, 4px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .agent-reasoning-jump{ animation: none; }
+}
+.agent-reasoning-detail::-webkit-scrollbar{ width: 6px; height: 6px; }
+.agent-reasoning-detail::-webkit-scrollbar-track{ background: transparent; }
+.agent-reasoning-detail::-webkit-scrollbar-thumb{ border-radius: var(--radius-full); background: var(--tool-scrollbar-thumb); }
+.agent-reasoning-detail::-webkit-scrollbar-thumb:hover{ background: var(--tool-scrollbar-thumb-hover); }
+.agent-reasoning-detail::-webkit-scrollbar-button{ display: none; width: 0; height: 0; }
+.agent-reasoning-detail::-webkit-scrollbar-corner{ background: transparent; }
+/* 思考正文和正式回答是两种文字。回答是照着做的正文（13.5px、主色、标题分级、
+   列表表格都按正文排）；思考是过程中的旁白——小一号、浅一档、行距更松，
+   标题不再抢眼，代码也跟着缩。扫一眼就知道哪段是结论、哪段是推理。 */
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body{
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-label);
+  line-height: 1.72;
+}
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body p{ margin: 6px 0; }
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body :is(h1, h2, h3, h4){
+  margin: 10px 0 4px;
+  color: hsl(var(--muted-foreground));
+  font-size: var(--fs-label);
+  font-weight: var(--fw-title);
+  line-height: 1.5;
+}
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body strong{ color: hsl(var(--foreground)); font-weight: var(--fw-title); }
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body :is(ul, ol){ margin: 6px 0; padding-left: 18px; }
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body li{ margin: 2px 0; }
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body blockquote{
+  margin: 6px 0;
+  padding: 2px 10px;
+  color: color-mix(in srgb, hsl(var(--muted-foreground)) 78%, hsl(var(--background)));
+  background: transparent;
+}
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body :is(code, pre){ font-size: var(--fs-meta); }
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body pre{ margin: 7px 0; padding: 7px 9px; }
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body a{ color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+html[data-theme] .conversation-page .agent-reasoning-detail .markdown-body table{ font-size: var(--fs-meta); }
+html[data-theme] .conversation-page .agent-reasoning-preview:hover{ color: hsl(var(--foreground)); }
+.agent-reasoning-preview:is(:hover, :focus-visible) > .agent-reasoning-chevron{ opacity: 1; }
+.agent-reasoning-preview:focus-visible{ box-shadow: var(--focus-ring); }
+.agent-reasoning-preview.is-active > span, .message-processing-status:not([data-phase="permission"]) > .message-live-fallback{
+  color: hsl(var(--muted-foreground));
+  /* 这里原本是渐变扫光带；渐变已禁用，改成同色呼吸，观感还是「在处理」。 */
+  animation: reasoning-text-pulse 1.6s ease-in-out infinite;
+}
+@keyframes reasoning-text-pulse { from { opacity: 1; } 50% { opacity: .55; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .agent-reasoning-preview.is-active > span, .message-processing-status:not([data-phase="permission"]) > .message-live-fallback{ color: hsl(var(--muted-foreground)); animation: none; }
+}
+
+/* Streaming status and settled actions share a stable footer slot. */
+.message-row.assistant .message-footer{
+  order: 3;
+  flex: 0 0 32px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  padding-top: 8px;
+}
+.message-row.assistant .message-footer .message-processing-status{
+  box-sizing: border-box;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  white-space: nowrap;
+}
+.message-footer .message-processing-status > svg{ flex: 0 0 auto; }
+.message-footer .message-processing-status > span{ min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.message-processing-status.is-hidden{ visibility: hidden; pointer-events: none; }
+.message-processing-status::after{ display: none; animation: none; }
+.message-row.assistant .message-footer .message-actions{ height: 24px; min-height: 24px; margin: 0; }
+
+/* The active trace lives only in the footer; completed traces stay in the timeline. */
+.message-live-process{ flex: 1; min-width: 0; }
+.message-live-process:empty{ display: none; }
+.message-live-process:not(:empty) + .message-live-fallback{ display: none; }
+/* 过程组头已经在说「此刻在干什么」（组里那几行 + 底部实时行是同一句），页脚不再把同一句话
+   念第二遍：组头那颗图标和那句文案在页脚又出现一次，就成了「两处都在跑」，底下还剩一颗
+   没有文字的孤儿加载圈。判据是「正文里已经有过程」，所以思考（单独一行也算）、工具组、
+   单条调用都算数；这一轮的实时行如果真的被 portal 进页脚的槽里
+   （`.message-live-process` 非空），页脚照旧显示那一条；槽空着、又或者页脚带的是
+   `data-wait` / 等你批准 / 等你回答，页脚这一行保留。 */
+html[data-theme] .conversation-page .message-row:has(:is(.agent-process-group, .agent-reasoning-entry, .agent-tool-group, .agent-command)) .message-processing-status:not(:has(> .message-live-process:not(:empty))):not(:has(> .agent-activity-status[data-wait])):not([data-phase="permission"]):not([data-phase="answer"]){
+  display: none;
+}
+/* 页脚这一行只允许出现一颗图标：正在跑的那条实时活动自己带图标时，外层这颗加载圈就让位，
+   否则两个符号会挨在一起——「思考」和「加载」是两种不同的话，不能同时开口。
+   实时行有三种形态：思考（sparkles）、工具组（组头的动作图标）、以及单条调用扁平成的
+   命令卡（自带那颗转圈），所以这里枚举的是「行」，不是「组」。 */
+.message-processing-status:has(.message-live-process :is(.agent-tool-group, .agent-command, .chat-compaction-progress, .agent-reasoning-entry)) > .agent-activity-status{ display: none; }
+.message-live-process .chat-compaction-progress{ min-height: 24px; margin: 0; }
+.message-processing-status:has(.chat-compaction-progress){ width: 100%; }
+/* 正文过程里带转圈的那条「正在等待模型响应」正好压在页脚加载圈上方——同列、只隔一个行距，
+   两颗一起转看着像卡了两次；正文既然已经开口，页脚这颗就让位（收起过程时那颗不在 DOM 里，
+   页脚照旧保留）。只让位「加载圈」：带 data-wait 的那颗是等你点确认的状态图标，不属于重复。 */
+.message-row:has(.agent-turn-status > .ui-spinner) .message-processing-status > .agent-activity-status:not([data-wait]){ display: none; }
+.message-processing-status:has(.message-live-process:not(:empty))::after{ display: none; }
+html[data-theme] .conversation-page .message-live-process .agent-reasoning-preview{ flex: 1; }
+.message-live-process :is(.agent-reasoning-preview, .agent-tool-group-summary){ height: 24px; }
+.message-row.assistant .message-footer:has(.message-live-process :is(.agent-reasoning-detail, .agent-tool-group-detail, .agent-command-detail)), .message-row.assistant .message-footer:has(.message-live-process :is(.agent-reasoning-detail, .agent-tool-group-detail, .agent-command-detail)) .message-processing-status{
+  height: auto;
+  flex-basis: auto;
+  align-items: flex-start;
+}
+
+/* With the detail block open the strip is taller than one line, so the row
+   can no longer be centred as a whole. The status ring is 18px inside a 24px
+   first line, so it needs a 3px offset to stay on that line's centre. */
+.message-row.assistant .message-footer:has(.message-live-process :is(.agent-reasoning-detail, .agent-tool-group-detail, .agent-command-detail)) .message-processing-status > .agent-activity-status{
+  margin-top: 3px;
+}

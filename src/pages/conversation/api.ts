@@ -54,9 +54,18 @@ export function refreshAgents(): Promise<Snapshot> {
   return invoke<Snapshot>("refresh_agents");
 }
 
-/** 安装智能体：`Global` 走 `npm i -g`，`Npx` 预热缓存，`Manual` 只会回一句提示。 */
-export function installAgent(engineId: string): Promise<Snapshot> {
-  return invoke<Snapshot>("install_agent", { engineId });
+export function installAgent(engineId: string, update = false): Promise<Snapshot> {
+  return invoke<Snapshot>("install_agent", { engineId, update });
+}
+
+export interface AgentVersions {
+  local: string | null;
+  remote: string | null;
+  updateAvailable: boolean;
+}
+
+export function readAgentVersions(engineId: string): Promise<AgentVersions> {
+  return invoke<AgentVersions>("agent_versions", { engineId });
 }
 
 /** 换模型 / 思考强度 / 交互模式，返回回带后的全量选项。 */
@@ -68,17 +77,48 @@ export function setSessionOption(input: {
   return invoke<Option[]>("set_session_option", { input });
 }
 
+/** 重新读取已有对话的实时模型、思考强度和模式选项，并持久化到会话。 */
+export function refreshSessionOptions(conversationId: string): Promise<Option[]> {
+  return invoke<Option[]>("refresh_session_options", { conversationId });
+}
+
 /** Debug 浮窗用：把 connect → initialize → session/new 走一遍。 */
 export function debugHandshake(engineId: string): Promise<Handshake> {
   return invoke<Handshake>("debug_handshake", { engineId });
 }
 
-/**
- * 新建会话弹窗用：先问引擎能选哪些模型 / 思考强度。
- *
- * 档位是引擎在 `session/new` 里报的，所以后端会开一个临时会话读完就关，不发 prompt。
- * 返回 `model` / `effort` / `mode` 三类，顺序已排好，没有的类别不出现。
- */
-export function engineOptions(engineId: string): Promise<Option[]> {
-  return invoke<Option[]>("engine_options", { engineId });
+const optionCatalogs = new Map<string, {
+  request: Promise<Option[]>;
+  options?: Option[];
+  expiresAt?: number;
+}>();
+const optionCatalogTtl = 5 * 60_000;
+
+export function cachedEngineOptions(engineId: string): Option[] | undefined {
+  const entry = optionCatalogs.get(engineId);
+  return entry?.expiresAt && entry.expiresAt > Date.now() ? entry.options : undefined;
+}
+
+/** 用临时 ACP 会话读取选项。预热、弹窗和设置共用最近的结果与进行中的读取。 */
+export function engineOptions(engineId: string, forceRefresh = false): Promise<Option[]> {
+  const previous = optionCatalogs.get(engineId);
+  if (!forceRefresh && previous && (!previous.expiresAt || previous.expiresAt > Date.now())) {
+    return previous.request;
+  }
+
+  const request = invoke<Option[]>("engine_options", { engineId, forceRefresh });
+  const entry: NonNullable<typeof previous> = { request };
+  optionCatalogs.set(engineId, entry);
+  void request.then((options) => {
+    entry.options = options;
+    entry.expiresAt = Date.now() + optionCatalogTtl;
+  }, () => {
+    if (optionCatalogs.get(engineId) !== entry) return;
+    if (previous?.options && previous.expiresAt && previous.expiresAt > Date.now()) {
+      optionCatalogs.set(engineId, previous);
+    } else {
+      optionCatalogs.delete(engineId);
+    }
+  });
+  return request;
 }

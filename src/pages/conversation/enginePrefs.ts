@@ -48,6 +48,21 @@ export function rememberChoice(engineId: string, optionId: string, value: string
   }
 }
 
+/** 恢复单个选项的智能体默认值，不把 UI 占位值送回 ACP。 */
+export function forgetChoice(engineId: string, optionId: string): void {
+  if (!engineId || !optionId) return;
+  try {
+    const all = readAll();
+    const chosen = all[engineId];
+    if (!chosen || !(optionId in chosen)) return;
+    delete chosen[optionId];
+    if (Object.keys(chosen).length === 0) delete all[engineId];
+    window.localStorage.setItem(storageKey, JSON.stringify(all));
+  } catch {
+    // 隐私模式 / 配额满：恢复默认失败不影响当前会话。
+  }
+}
+
 /** 取某个智能体上次选定的全部档位，用来在新建会话时先套上。 */
 export function rememberedChoices(engineId: string): Record<string, string> {
   if (!engineId) return {};

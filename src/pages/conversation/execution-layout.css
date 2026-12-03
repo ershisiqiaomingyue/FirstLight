@@ -1,0 +1,228 @@
+/* 思考和工具沿用 AndroidToolkit 的 18px 图标位，共用一条文字基线。 */
+
+.conversation-page .fl-run {
+  width: 100%;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.conversation-page .fl-run-summary,
+.conversation-page .fl-tool-summary,
+.conversation-page .fl-params-summary,
+.conversation-page .fl-thought-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.conversation-page button:is(.fl-run-summary, .fl-tool-summary, .fl-params-summary, .fl-thought-summary) {
+  cursor: pointer;
+}
+
+.conversation-page .fl-run-summary {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.conversation-page .fl-run-summary b,
+.conversation-page .fl-tool-summary b {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-page .fl-run-summary b {
+  color: hsl(var(--foreground));
+  font-weight: 600;
+}
+
+.conversation-page .fl-tool-summary b {
+  font-weight: inherit;
+}
+
+.conversation-page .fl-run-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.conversation-page .fl-run-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 7px;
+  padding: 2px 0 4px 14px;
+  border-left: 1px solid color-mix(in srgb, hsl(var(--border)) 70%, transparent);
+}
+
+.conversation-page .fl-step-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 18px;
+  height: 18px;
+  color: inherit;
+}
+
+.conversation-page .fl-tool .fl-step-icon {
+  color: hsl(var(--foreground));
+}
+
+.conversation-page .fl-tool[data-state="error"] :is(.fl-step-icon, b, small) {
+  color: var(--conversation-danger-ink);
+}
+
+.conversation-page .fl-tool-label {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.conversation-page .fl-tool-desc {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: hsl(var(--muted-foreground));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-page .fl-tool-meta {
+  display: inline-flex;
+  gap: 8px;
+  flex: 0 0 auto;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.conversation-page .fl-tool-meta small {
+  font-size: 11px;
+}
+
+.conversation-page :is(.fl-disclosure, .fl-run-summary > svg) {
+  flex: 0 0 auto;
+  color: currentColor;
+  opacity: .5;
+}
+
+.conversation-page button:is(:hover, :focus-visible, [aria-expanded="true"]) > .fl-disclosure {
+  opacity: 1;
+}
+
+.conversation-page .fl-tool-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 6px 25px;
+  min-width: 0;
+}
+
+.conversation-page .fl-params-summary {
+  width: fit-content;
+  min-height: 24px;
+  color: hsl(var(--muted-foreground));
+}
+
+.conversation-page .fl-tool-output {
+  max-height: 220px;
+  margin: 0;
+  padding: 9px 12px;
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--conversation-tool-surface);
+  color: hsl(var(--foreground));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
+}
+
+.conversation-page .fl-tool-output[data-terminal="true"] {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.conversation-page .fl-thought-summary {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  color: hsl(var(--muted-foreground));
+}
+
+.conversation-page .fl-thought-summary > span:not(.fl-step-icon) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-page .fl-thought-body {
+  max-height: 220px;
+  margin: 2px 0 6px 25px;
+  padding: 9px 12px;
+  overflow: auto;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--conversation-tool-surface);
+  box-shadow: none;
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
+}
+
+.conversation-page .fl-thought-body .message-markdown {
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.72;
+}
+
+.conversation-page .fl-thought-body .message-markdown :is(h1, h2, h3, h4) {
+  font-size: inherit;
+  line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-page .fl-step-icon[data-thinking="true"] > svg {
+    animation: fl-thinking-turn 2s linear infinite;
+  }
+}
+
+@keyframes fl-thinking-turn {
+  to { transform: rotate(1turn); }
+}
+
+.conversation-page button.fl-tool-summary:hover,
+.conversation-page .fl-run-summary:hover,
+.conversation-page .fl-params-summary:hover,
+.conversation-page .fl-thought-summary:hover {
+  color: hsl(var(--foreground));
+}
+
+.conversation-page .fl-tool-summary:focus-visible,
+.conversation-page .fl-run-summary:focus-visible,
+.conversation-page .fl-params-summary:focus-visible,
+.conversation-page .fl-thought-summary:focus-visible,
+.conversation-page .fl-thought-body:focus-visible,
+.conversation-page .fl-tool-output:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+  border-radius: 6px;
+}

@@ -1,10 +1,21 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import { AppIcon, Button, Select } from "rain-ui";
-import { AgentIcon } from "../conversation/pickers";
-import { installAgent, loadSnapshot, refreshAgents } from "../conversation/api";
-import type { Engine } from "../conversation/types";
-import { agentMode, agentModeChoices, setAgentMode, subscribeAgentModes, type AgentMode } from "./agentMode";
+import { AppIcon, Button, Select, Switch, Tooltip } from "rain-ui";
+import { toast } from "sonner";
+import { AgentIcon, optionChoices } from "../conversation/pickers";
+import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
+import type { Engine, Option } from "../conversation/types";
+import { agentMode, setAgentMode, subscribeAgentModes } from "./agentMode";
+import { forgetChoice, rememberedChoices, rememberChoice } from "../conversation/enginePrefs";
+import { Spokes } from "./Spokes";
+
+const ENGINE_DEFAULT = "__firstlight_engine_default__";
+
+const optionLabels: Record<string, string> = {
+  model: "默认模型",
+  effort: "默认思考强度",
+  mode: "默认交互模式",
+};
 
 /**
  * 「已安装」看的是本机有没有路径，不是引擎能不能聊：
@@ -15,24 +26,6 @@ function isInstalled(engine: Engine): boolean {
 }
 
 /**
- * 装了但聊不了的要直说，否则用户点进对话页才发现没人应。
- * 一律写「仅 CLI」会让装着 WorkBuddy 应用的人以为命令行也能用。
- */
-function channelText(engine: Engine): string | null {
-  if (engine.status === "ready") return null;
-  if (engine.cliPath) return "仅 CLI";
-  if (engine.appPath) return "只有应用";
-  return "未接入";
-}
-
-// 按钮上写动作，不写名词：「安装方式」看着像标签，点下去才知道只是给一句提示。
-// 我们只走 npm 一条路（引擎本体和适配器一次装齐），所以两个键就够。
-const installLabel: Record<string, string> = {
-  npm: "一键安装",
-  manual: "如何安装",
-};
-
-/**
  * 设置 → 智能体：本机装了哪些、走哪条通道、缺的怎么装。
  *
  * 分组只有两种：已安装 / 可安装。接入顺序（谁先接的、谁是第几批）是内部编排细节，
@@ -41,61 +34,128 @@ const installLabel: Record<string, string> = {
  * 检测和安装都在后端（`refresh_agents` / `install_agent`），这里只负责把结果显示出来，
  * 所以浏览器里打开就是一句说明，不会假装检测过。
  */
-export function AgentSettings() {
+export function AgentSettings({ active }: { active: boolean }) {
   const [engines, setEngines] = useState<Engine[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [hint, setHint] = useState<string | null>(null);
+  const [scanFailed, setScanFailed] = useState(false);
+  const [versions, setVersions] = useState<Record<string, AgentVersions | null>>({});
   const [version, setVersion] = useState(0);
+  const [expandedEngine, setExpandedEngine] = useState<string | null>(null);
+  const [optionsByEngine, setOptionsByEngine] = useState<Record<string, Option[]>>({});
+  const [loadingOptions, setLoadingOptions] = useState<Record<string, boolean>>({});
+  const [optionsErrors, setOptionsErrors] = useState<Record<string, string>>({});
   const desktop = isTauri();
 
   // 选择器改的是本机偏好，订阅一下，同屏的其它地方能立刻跟上。
   useEffect(() => subscribeAgentModes(() => setVersion((value) => value + 1)), []);
 
   useEffect(() => {
+    if (!active) return;
     if (!desktop) {
       setEngines([]);
       return;
     }
     let cancelled = false;
-    loadSnapshot()
+    setScanFailed(false);
+    refreshAgents()
       .then((snapshot) => {
         if (!cancelled) setEngines(snapshot.engines);
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (cancelled) return;
+        setScanFailed(true);
+        toast.error("智能体检测失败", { description: String(reason) });
       });
     return () => {
       cancelled = true;
     };
-  }, [desktop]);
+  }, [active, desktop]);
+
+  useEffect(() => {
+    if (!active || !desktop || !engines) return;
+    let cancelled = false;
+    let next = 0;
+    setVersions({});
+    async function worker(queue: Engine[]) {
+      while (!cancelled && next < queue.length) {
+        const engine = queue[next++];
+        const result = await readAgentVersions(engine.id).catch(() => null);
+        if (!cancelled) setVersions((current) => ({ ...current, [engine.id]: result }));
+      }
+    }
+    for (let i = 0; i < Math.min(3, engines.length); i++) void worker(engines);
+    return () => { cancelled = true; };
+  }, [active, desktop, engines]);
 
   async function rescan() {
     if (busy) return;
     setBusy("scan");
-    setError(null);
-    setHint(null);
+    setScanFailed(false);
     try {
       setEngines((await refreshAgents()).engines);
+      toast.success("智能体检测完成");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setScanFailed(true);
+      toast.error("智能体检测失败", { description: String(reason) });
     } finally {
       setBusy(null);
     }
   }
 
-  async function install(engine: Engine) {
+  async function install(engine: Engine, update = false) {
     if (busy) return;
     setBusy(engine.id);
-    setError(null);
-    setHint(null);
     try {
-      setEngines((await installAgent(engine.id)).engines);
+      setEngines((await installAgent(engine.id, update)).engines);
+      toast.success(`${engine.name} 已${update ? "更新" : "安装"}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast.error(`${engine.name} ${update ? "更新" : "安装"}失败`, { description: String(reason) });
     } finally {
       setBusy(null);
     }
+  }
+
+  async function loadOptions(engineId: string, refresh = false) {
+    if (!refresh && optionsByEngine[engineId]) return;
+    const startedAt = performance.now();
+    setLoadingOptions((current) => ({ ...current, [engineId]: true }));
+    setOptionsErrors((current) => ({ ...current, [engineId]: "" }));
+    try {
+      const options = await fetchEngineOptions(engineId, refresh);
+      const nextModel = options.find((option) => option.kind === "model");
+      setOptionsByEngine((current) => ({ ...current, [engineId]: options }));
+      if (refresh) {
+        const count = nextModel?.choices.length ?? 0;
+        if (count) toast.success(`已重新读取 ${count} 个模型`);
+        else toast.info("智能体当前未提供模型列表");
+      }
+    } catch (reason) {
+      setOptionsErrors((current) => ({
+        ...current,
+        [engineId]: reason instanceof Error ? reason.message : String(reason),
+      }));
+      if (refresh) toast.error("刷新模型失败", { description: String(reason) });
+    } finally {
+      if (refresh) {
+        await new Promise((resolve) => window.setTimeout(resolve, Math.max(0, 450 - (performance.now() - startedAt))));
+      }
+      setLoadingOptions((current) => ({ ...current, [engineId]: false }));
+    }
+  }
+
+  function toggleOptions(engine: Engine) {
+    if (expandedEngine === engine.id) {
+      setExpandedEngine(null);
+      return;
+    }
+    setExpandedEngine(engine.id);
+    if (!optionsByEngine[engine.id]) void loadOptions(engine.id);
+  }
+
+  function updateDefault(engineId: string, optionId: string, value: string) {
+    if (value === ENGINE_DEFAULT) forgetChoice(engineId, optionId);
+    else rememberChoice(engineId, optionId, value);
+    setVersion((current) => current + 1);
   }
 
   const all = engines ?? [];
@@ -106,14 +166,14 @@ export function AgentSettings() {
 
   return (
     <section aria-labelledby="settings-agents" data-version={version} className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <h2 id="settings-agents" className="text-sm font-semibold">智能体</h2>
+      <div className="mb-2 flex items-center justify-between gap-4">
+        <h2 id="settings-agents" className="text-xl font-semibold tracking-tight">智能体</h2>
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
+          className="settings-action"
           disabled={!desktop || busy !== null}
           onClick={() => void rescan()}
-          icon={<AppIcon name="refresh" className="size-3.5" aria-hidden="true" />}
         >
           {busy === "scan" ? "检测中" : "重新检测"}
         </Button>
@@ -124,9 +184,9 @@ export function AgentSettings() {
           检测本机智能体需要在桌面端运行，浏览器里读不到本机命令行。
         </p>
       ) : null}
-      {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-      {desktop && engines === null ? <p className="text-xs text-muted-foreground">正在检测…</p> : null}
+      {desktop && engines === null ? (
+        <p className="text-xs text-muted-foreground">{scanFailed ? "暂时无法读取智能体列表。" : "正在检测…"}</p>
+      ) : null}
 
       <div className="flex flex-col gap-5">
         {groups.map((group) => (
@@ -145,13 +205,16 @@ export function AgentSettings() {
                   installed={isInstalled(engine)}
                   busy={busy === engine.id}
                   disabled={busy !== null}
-                  onInstall={() => {
-                    if (engine.installKind === "manual") {
-                      setHint(`${engine.name}：${engine.installHint}`);
-                      return;
-                    }
-                    void install(engine);
-                  }}
+                  versions={versions[engine.id]}
+                  expanded={expandedEngine === engine.id}
+                  options={optionsByEngine[engine.id]}
+                  optionsLoading={Boolean(loadingOptions[engine.id])}
+                  optionsError={optionsErrors[engine.id] || null}
+                  onInstall={() => void install(engine)}
+                  onUpdate={() => void install(engine, true)}
+                  onExpand={() => toggleOptions(engine)}
+                  onRefreshOptions={() => void loadOptions(engine.id, true)}
+                  onDefaultChange={(optionId, value) => updateDefault(engine.id, optionId, value)}
                 />
               ))}
             </ul>
@@ -167,65 +230,166 @@ function EngineRow({
   installed,
   busy,
   disabled,
+  versions,
   onInstall,
+  onUpdate,
+  expanded,
+  options: agentOptions,
+  optionsLoading,
+  optionsError,
+  onExpand,
+  onRefreshOptions,
+  onDefaultChange,
 }: {
   engine: Engine;
   installed: boolean;
   busy: boolean;
   disabled: boolean;
+  versions?: AgentVersions | null;
   onInstall: () => void;
+  onUpdate: () => void;
+  expanded: boolean;
+  options?: Option[];
+  optionsLoading: boolean;
+  optionsError: string | null;
+  onExpand: () => void;
+  onRefreshOptions: () => void;
+  onDefaultChange: (optionId: string, value: string) => void;
 }) {
-  const choices = agentModeChoices(engine);
-  const current: AgentMode = agentMode(engine);
-  const options = choices.map((mode) => ({
-    value: mode,
-    label: mode === "chat" ? "对话" : "CLI",
-  }));
-  const channel = channelText(engine);
+  const configurable = (agentOptions ?? []).filter((option) => optionLabels[option.kind] && option.choices.length > 0);
+  const showRemote = versions?.remote && versions.remote !== versions.local;
 
   return (
-    <li className="flex items-start justify-between gap-4 px-3.5 py-2.5">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <AgentIcon id={engine.id} />
-            <p className="truncate text-sm">{engine.name}</p>
-          </div>
-          {channel ? <span className="shrink-0 text-[11px] text-muted-foreground">{channel}</span> : null}
-        </div>
-        {/* 装在哪一长就被截断，鼠标停一下能看到全的，免得用户自己去翻。没装的不列空路径。 */}
-        {installed ? (
-          <div className="mt-1 flex flex-col gap-0.5 text-[11px] leading-relaxed text-muted-foreground">
-            {engine.cliPath ? (
-              <span className="truncate" title={engine.cliPath}>CLI · {engine.cliPath}</span>
-            ) : null}
-            {engine.appPath ? (
-              <span className="truncate" title={engine.appPath}>应用 · {engine.appPath}</span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {choices.length > 1 ? (
-          <Select
-            options={options}
-            value={current}
-            onChange={(value) => setAgentMode(engine.id, value as AgentMode)}
-            size="sm"
-            aria-label={`${engine.name} 使用方式`}
-            className="w-24 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
+    <li className="px-4 py-3.5">
+      <div className="relative -mx-2 -my-1 flex min-h-9 items-center justify-between gap-4 rounded-lg px-2 py-1">
+        {engine.supportsChat ? (
+          <Tooltip asChild content={expanded ? "收起配置" : "配置默认模型与交互方式"}>
+          <button
+            type="button"
+            className="absolute inset-0 z-0 rounded-lg transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`${engine.name}${expanded ? "收起" : "展开"}默认配置`}
+            aria-expanded={expanded}
+            onClick={onExpand}
           />
-        ) : channel ? null : (
-          <span className="text-xs text-muted-foreground">仅 CLI</span>
-        )}
-        {/* 没装就给条路：没接入的那几家虽然还聊不了，但「怎么装」也得说清楚，
-            否则用户看到一行名字只能自己上网搜。 */}
-        {!installed ? (
-          <Button variant="secondary" size="sm" disabled={disabled} onClick={onInstall}>
-            {busy ? "安装中" : installLabel[engine.installKind] ?? "安装"}
-          </Button>
+          </Tooltip>
         ) : null}
+        <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
+          <AgentIcon id={engine.id} />
+          <p className="truncate text-sm">{engine.name}</p>
+          <div className="ml-2 flex shrink-0 items-center gap-3 text-xs tabular-nums text-muted-foreground">
+            {installed && <span>本地：{versions?.local ?? (versions === undefined ? "检测中…" : "版本未知")}</span>}
+            {showRemote && <span>远程：{versions.remote}</span>}
+          </div>
+        </div>
+        <div className="relative z-10 flex shrink-0 items-center gap-2">
+          {!installed || versions?.updateAvailable || busy ? (
+            <Button variant="secondary" size="sm" className="settings-action" disabled={disabled} aria-busy={busy}
+              icon={busy ? <Spokes className="size-4" aria-hidden /> : undefined}
+              onClick={installed ? onUpdate : onInstall}>
+              {installed ? (busy ? "更新中" : "更新") : (busy ? "安装中" : "安装")}
+            </Button>
+          ) : null}
+          {engine.supportsChat ? (
+            <Switch aria-label={`在对话中启用 ${engine.name}`} checked={agentMode(engine) === "chat"}
+              onCheckedChange={(enabled) => setAgentMode(engine.id, enabled ? "chat" : "cli")} />
+          ) : (
+            <Tooltip content={installed
+              ? `已检测到 ${engine.name}${engine.cliPath ? " 的命令行" : " 的桌面应用"}，FirstLight 尚未接入它的对话功能。`
+              : `FirstLight 尚未接入 ${engine.name} 的对话功能，安装后也无法在对话中启用。`}>
+              <span tabIndex={0} role="group" aria-label={`${engine.name} 的启用说明`}
+                className="inline-flex cursor-help rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+                <Switch disabled checked={false} className="pointer-events-none" aria-label={`在对话中启用 ${engine.name}`} />
+              </span>
+            </Tooltip>
+          )}
+          <span className="pointer-events-none inline-flex w-4 shrink-0 justify-center" aria-hidden>
+            {engine.supportsChat && <AppIcon name={expanded ? "chevron-down" : "chevron-right"} size={15} />}
+          </span>
+        </div>
       </div>
+
+      {expanded ? (
+        <section aria-label={`${engine.name}默认配置`} className="mt-4 rounded-xl border border-border bg-muted/15 p-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-medium">新会话默认值</h3>
+              <p className="mt-1 text-xs text-muted-foreground">只影响之后创建的对话，已有对话继续使用各自当前设置。</p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="settings-action"
+              disabled={optionsLoading}
+              aria-busy={optionsLoading}
+              onClick={onRefreshOptions}
+              icon={optionsLoading ? <Spokes className="size-4 text-muted-foreground" aria-hidden="true" /> : undefined}
+            >
+              {optionsLoading ? "正在刷新" : "刷新模型"}
+            </Button>
+          </div>
+
+          {optionsError ? (
+            <div className="mt-3 flex items-center justify-between gap-3" role="alert">
+              <p className="min-w-0 text-xs text-destructive">读取失败：{optionsError}</p>
+              <Button type="button" variant="secondary" size="sm" className="settings-action" onClick={onRefreshOptions}>重试</Button>
+            </div>
+          ) : null}
+          {agentOptions && configurable.length > 0 ? (
+            <div className="mt-4 grid grid-cols-[150px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 max-[700px]:grid-cols-1 max-[700px]:gap-y-1">
+              {configurable.map((option) => {
+                const saved = rememberedChoices(engine.id)[option.id];
+                const current = saved && option.choices.some((choice) => choice.value === saved)
+                  ? saved
+                  : ENGINE_DEFAULT;
+                const engineChoice = option.choices.find((choice) => choice.value === option.current);
+                const selectOptions = [
+                  {
+                    value: ENGINE_DEFAULT,
+                    label: option.kind === "model" && engineChoice
+                      ? `智能体默认 · ${engineChoice.label}`
+                      : "智能体默认",
+                    description: "使用引擎当前推荐值",
+                  },
+                  ...optionChoices(option, engine.id),
+                ];
+                return (
+                  <div key={option.id} className="contents max-[700px]:block">
+                    <p className="text-xs text-muted-foreground">
+                      {optionLabels[option.kind]}
+                    </p>
+                    <Select
+                      options={selectOptions}
+                      value={current}
+                      onChange={(value) => onDefaultChange(option.id, value)}
+                      aria-label={`${engine.name}${optionLabels[option.kind]}`}
+                      searchable={option.kind === "model" && option.choices.length > 8}
+                      searchPlaceholder="搜索模型"
+                      size="sm"
+                      disabled={optionsLoading}
+                      className="settings-select max-w-full"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : agentOptions && configurable.length === 0 ? (
+            <p className="mt-4 text-xs text-muted-foreground">该智能体没有通过 ACP 提供可设置的默认模型或交互档位。</p>
+          ) : null}
+
+          {(engine.cliPath || engine.appPath) ? (
+            <div className="mt-4 border-t border-border/70 pt-3">
+              <p className="text-xs font-medium">检测到的运行入口</p>
+              {engine.cliPath && <Tooltip asChild content={engine.cliPath}>
+                <p className="mt-1 truncate text-xs text-muted-foreground">CLI · {engine.cliPath}</p>
+              </Tooltip>}
+              {engine.appPath && <Tooltip asChild content={engine.appPath}>
+                <p className="mt-1 truncate text-xs text-muted-foreground">应用 · {engine.appPath}</p>
+              </Tooltip>}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
     </li>
   );
 }

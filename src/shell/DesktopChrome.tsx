@@ -1,17 +1,17 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useRef, useState } from "react";
+import type { ComponentProps } from "react";
 import {
-  AppIcon, Avatar, AvatarFallback, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  Popover, PopoverContent, PopoverTrigger,
+  AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  Popover, PopoverContent, PopoverTrigger, Tooltip,
 } from "rain-ui";
-import { SettingsDialog } from "../pages/settings/SettingsDialog";
 import { DebugPanel } from "./DebugPanel";
 
 const destinations = {
   home: { label: "主页", icon: "home" },
   artifacts: { label: "产物", icon: "layers" },
   learn: { label: "学习", icon: "bookmark" },
+  settings: { label: "设置", icon: "settings" },
 } as const;
 export type Surface = keyof typeof destinations;
 
@@ -20,10 +20,9 @@ type NavigationProps = {
   onNavigate: (surface: Surface) => void;
 };
 
-export function DesktopMenu({ surface, onNavigate, onNew, preview, onPreviewChange }: NavigationProps & {
+export function DesktopMenu({ surface, onNavigate, onNew, debug }: NavigationProps & {
   onNew: () => void;
-  preview: boolean;
-  onPreviewChange: (enabled: boolean) => void;
+  debug: ComponentProps<typeof DebugPanel>;
 }) {
   const desktop = isTauri();
   const windowActions = [
@@ -57,112 +56,64 @@ export function DesktopMenu({ surface, onNavigate, onNew, preview, onPreviewChan
       </DropdownMenu>
       <div className="desktop-drag-region" data-tauri-drag-region />
       <Popover>
+        <Tooltip asChild content="Debug">
         <PopoverTrigger asChild>
           <Button
             variant="ghost"
             size="icon"
             className="desktop-debug"
             aria-label="Debug"
-            title="Debug"
             icon={<AppIcon name="bug" className="size-3.5" aria-hidden="true" />}
           />
         </PopoverTrigger>
+        </Tooltip>
         <PopoverContent align="end" sideOffset={8} className="w-80 p-2" aria-label="组件调试">
-          <DebugPanel preview={preview} onPreviewChange={onPreviewChange} />
+          <DebugPanel {...debug} />
         </PopoverContent>
       </Popover>
       <div className="desktop-window-actions">
-        {windowActions.map(({ label, icon, run }) => (
-          <Button
-            key={label}
+        {windowActions.map(({ label, icon, run }) => {
+          const button = <Button
             variant="ghost"
             icon={<AppIcon name={icon} className="size-3.5" aria-hidden="true" />}
             aria-label={label}
-            title={label}
             disabled={!desktop}
             onClick={() => { void run().catch(console.error); }}
-          />
-        ))}
+          />;
+          return <Tooltip asChild key={label} content={desktop ? label : `${label}仅在桌面端可用`}>
+            {desktop ? button : <span tabIndex={0} className="inline-flex [&>button]:pointer-events-none">{button}</span>}
+          </Tooltip>;
+        })}
       </div>
     </header>
   );
 }
 
 export function DesktopNavigation({ surface, onNavigate }: NavigationProps) {
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const avatarButton = useRef<HTMLButtonElement>(null);
-
   return (
     <nav className="desktop-navigation" aria-label="主导航">
       {(["home"] as const).map((id) => (
+        <Tooltip asChild content={destinations[id].label} key={id}>
         <Button
-          key={id}
           variant="ghost"
           className="desktop-nav-item"
           data-destination={id}
           aria-label={destinations[id].label}
-          title={destinations[id].label}
           aria-current={surface === id ? "page" : undefined}
           onClick={() => onNavigate(id)}
           icon={<AppIcon name={destinations[id].icon} className="size-[17px]" aria-hidden="true" />}
         />
+        </Tooltip>
       ))}
-      <Popover open={accountOpen} onOpenChange={setAccountOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            ref={avatarButton}
-            variant="ghost"
-            size="icon"
-            className="desktop-nav-item"
-            aria-label="本机用户"
-            title="本机用户"
-          >
-            <LocalAvatar />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          side="right"
-          align="end"
-          sideOffset={10}
-          className="w-44 p-3"
-          aria-label="本机用户"
-          onCloseAutoFocus={(event) => {
-            if (settingsOpen) event.preventDefault();
-          }}
-        >
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <LocalAvatar />
-            <span>本机用户</span>
-          </div>
-          <Button
-            variant="ghost"
-            className="mt-2 w-full justify-start"
-            icon={<AppIcon name="settings" aria-hidden="true" />}
-            onClick={() => {
-              setAccountOpen(false);
-              setSettingsOpen(true);
-            }}
-          >
-            设置
-          </Button>
-        </PopoverContent>
-      </Popover>
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        onRestoreFocus={() => avatarButton.current?.focus()}
+      <Tooltip asChild content="设置">
+      <Button variant="ghost" size="icon" className="desktop-nav-item"
+        data-destination="settings"
+        aria-label="设置"
+        aria-current={surface === "settings" ? "page" : undefined}
+        onClick={() => onNavigate("settings")}
+        icon={<AppIcon name="settings" className="size-[17px]" aria-hidden />}
       />
+      </Tooltip>
     </nav>
-  );
-}
-
-function LocalAvatar() {
-  return (
-    <Avatar className="size-6" aria-hidden="true">
-      <AvatarFallback className="bg-transparent text-secondary-foreground">
-        <AppIcon name="user" className="size-4" />
-      </AvatarFallback>
-    </Avatar>
   );
 }

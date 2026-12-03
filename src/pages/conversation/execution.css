@@ -1,0 +1,102 @@
+
+
+/* Execution rows are compact controls, so their status icons stay beside the
+   title instead of being pushed to the far edge of the conversation column. */
+@media (prefers-reduced-motion: reduce){
+  .message-processing-status::after { animation: none; display: none; }
+}
+.agent-tool-group, .agent-command{ width: fit-content; max-width: 100%; }
+.agent-tool-group-summary, .agent-command-summary{ width: fit-content; max-width: 100%; padding-inline: 8px; }
+.agent-tool-group-summary > span, .agent-command-summary > span{ flex: 0 1 auto; }
+/* 详情跟随阅读列伸缩；组卡用自动宽度，把左侧缩进也算进可用空间。 */
+.agent-tool-group-detail{ width: auto; max-width: 100%; }
+.agent-command-detail{ width: 100%; }
+
+/* The collapsed rows stay compact. Once opened, use the reading column and
+   wrap labels so paths and commands remain readable instead of being cut off. */
+.agent-tool-group.expanded, .agent-command.expanded{ width: 100%; }
+.agent-tool-group.expanded .agent-tool-group-summary, .agent-command.expanded .agent-command-summary{ width: fit-content; max-width: 100%; }
+.agent-tool-group.expanded .agent-tool-group-summary > span, .agent-command.expanded .agent-command-summary > span{ flex: 1; overflow: visible; white-space: normal; }
+.agent-tool-group.expanded .agent-tool-group-summary b, .agent-command.expanded .agent-command-summary b{ overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+.agent-tool-group.expanded .agent-tool-group-summary small, .agent-command.expanded .agent-command-summary small{ white-space: normal; overflow-wrap: anywhere; }
+
+/* Tool groups stay as one muted command line. Children and command output are
+   disclosed only after the user explicitly opens the row. */
+.agent-tool-group-summary{
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 16px;
+  align-items: center;
+  line-height: 20px;
+}
+
+.agent-tool-group-summary > svg{
+  width: 16px;
+  height: 16px;
+  margin-top: 0;
+}
+
+.agent-tool-group-summary > span{
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.agent-tool-group-summary b, .agent-tool-group-summary small{
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.tool-environment-badge{
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 17px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: hsl(var(--muted-foreground)) !important;
+  background: color-mix(in srgb, hsl(var(--accent)) 55%, transparent);
+  font-size: var(--fs-micro) !important;
+  font-weight: var(--fw-title);
+  line-height: 15px;
+  white-space: nowrap !important;
+}
+
+.agent-tool-group-summary b, .agent-tool-group.expanded .agent-tool-group-summary b{
+  display: block;
+  width: auto;
+  min-width: 0;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-tool-group.expanded .agent-tool-group-summary > span, .agent-command.expanded .agent-command-summary > span{
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.agent-tool-group.expanded .agent-tool-group-summary b, .agent-command.expanded .agent-command-summary b, .agent-tool-group.expanded .agent-tool-group-summary small, .agent-command.expanded .agent-command-summary small{
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-command-summary{
+  align-items: center;
+  line-height: 20px;
+}
+
+.agent-command-summary > svg{
+  display: block;
+  flex-shrink: 0;
+  align-self: center;
+  margin-top: 0;
+}
+
+/* 发送键（`.composer-send`）与任务卡片都是库组件 + chatAppearance.css 里的那几条规则，
+   这一层不再留 `.send-button` / `.composer-task-card` 两套死选择器。 */

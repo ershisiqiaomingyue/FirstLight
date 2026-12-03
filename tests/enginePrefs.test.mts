@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "window", {
   },
 });
 
-const { clearChoices, rememberedChoices, rememberChoice } = await import(
+const { clearChoices, forgetChoice, rememberedChoices, rememberChoice } = await import(
   "../src/pages/conversation/enginePrefs.ts"
 );
 
@@ -37,6 +37,16 @@ test("a later choice overwrites the earlier one without dropping siblings", () =
     model: "deepseek-v4-flash",
     reasoning_effort: "max",
   });
+});
+
+test("restoring an engine default removes only that preference", () => {
+  store.clear();
+  rememberChoice("dsh", "model", "deepseek-v4-flash");
+  rememberChoice("dsh", "reasoning_effort", "high");
+  forgetChoice("dsh", "model");
+  assert.deepEqual(rememberedChoices("dsh"), { reasoning_effort: "high" });
+  forgetChoice("dsh", "reasoning_effort");
+  assert.deepEqual(rememberedChoices("dsh"), {});
 });
 
 test("empty ids are ignored instead of writing a junk entry", () => {

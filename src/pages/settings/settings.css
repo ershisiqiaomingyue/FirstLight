@@ -1,0 +1,19 @@
+.settings-select {
+  border-color: transparent;
+  border-radius: 999px;
+  background: var(--composer-action-surface);
+  color: var(--composer-action-foreground);
+  box-shadow: none;
+}
+
+.settings-select:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--composer-control-hover);
+}
+
+.settings-select:focus-visible {
+  border-color: var(--composer-action-focus);
+}
+
+.settings-action:hover:not(:disabled) {
+  background-color: color-mix(in srgb, hsl(var(--secondary)) 92%, hsl(var(--foreground)));
+}

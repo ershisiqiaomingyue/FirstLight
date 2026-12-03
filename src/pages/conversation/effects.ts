@@ -25,6 +25,7 @@ export function promptBeams(phase: string | undefined, canSend: boolean, reduced
 }
 
 export function visibleOrb(phase: string, orb: string): OrbName | null {
+  if (phase === "waiting_permission") return "listening";
   if (!ACTIVE.has(phase)) return null;
   return (ORB_STATES as readonly string[]).includes(orb) ? (orb as OrbName) : "working";
 }

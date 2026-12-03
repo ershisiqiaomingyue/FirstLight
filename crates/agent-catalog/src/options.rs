@@ -43,6 +43,8 @@ pub struct OptionChoice {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
@@ -109,7 +111,7 @@ fn parse_option(option: &Value) -> Option<SessionOption> {
         .unwrap_or_default()
         .to_string();
     let mut choices = Vec::new();
-    collect_choices(option.get("options"), None, &mut choices);
+    collect_choices(option.get("options"), None, None, &mut choices);
     if kind == OptionKind::Effort {
         choices.sort_by_key(|choice| effort_rank(&choice.value));
     }
@@ -123,14 +125,27 @@ fn parse_option(option: &Value) -> Option<SessionOption> {
 }
 
 /// `options` 可能是扁平的，也可能是 `{group,name,options:[…]}` 一层分组（dsh 就是）。
-fn collect_choices(options: Option<&Value>, group: Option<&str>, out: &mut Vec<OptionChoice>) {
+/// 分组标识优先保留 provider id；`name` 只是展示名，不能代替真实 provider。
+fn collect_choices(
+    options: Option<&Value>,
+    group_id: Option<&str>,
+    group_label: Option<&str>,
+    out: &mut Vec<OptionChoice>,
+) {
     let Some(items) = options.and_then(Value::as_array) else {
         return;
     };
     for item in items {
         if let Some(nested) = item.get("options").and_then(Value::as_array) {
-            let label = item.get("name").and_then(Value::as_str);
-            collect_choices(Some(&Value::Array(nested.clone())), label, out);
+            let provider_id = item
+                .get("group")
+                .and_then(Value::as_str)
+                .or(group_id);
+            let label = item
+                .get("name")
+                .and_then(Value::as_str)
+                .or(group_label);
+            collect_choices(Some(&Value::Array(nested.clone())), provider_id, label, out);
             continue;
         }
         let Some(value) = item.get("value").and_then(Value::as_str) else {
@@ -143,7 +158,8 @@ fn collect_choices(options: Option<&Value>, group: Option<&str>, out: &mut Vec<O
                 .and_then(Value::as_str)
                 .unwrap_or(value)
                 .to_string(),
-            group: group.map(str::to_string),
+            group: group_label.map(str::to_string),
+            group_id: group_id.map(str::to_string),
             description: item
                 .get("description")
                 .and_then(Value::as_str)
@@ -185,6 +201,13 @@ mod tests {
                             {"value": "[\"deepseek-official\",\"deepseek-v4-flash\"]", "name": "deepseek-v4-flash"},
                             {"value": "[\"deepseek-official\",\"deepseek-v4-pro\"]", "name": "DeepSeek-V4-Pro"}
                         ]
+                    },
+                    {
+                        "group": "deepseek-cn",
+                        "name": "DeepSeek 中国",
+                        "options": [
+                            {"value": "[\"deepseek-cn\",\"deepseek-v4-flash\"]", "name": "deepseek-v4-flash"}
+                        ]
                     }
                 ]
             },
@@ -207,8 +230,11 @@ mod tests {
         let model = controls.model.expect("应当认出模型选项");
         assert_eq!(model.id, "model");
         assert_eq!(model.current, "[\"deepseek-official\",\"deepseek-v4-flash\"]");
-        assert_eq!(model.choices.len(), 2);
+        assert_eq!(model.choices.len(), 3);
         assert_eq!(model.choices[1].group.as_deref(), Some("DeepSeek"));
+        assert_eq!(model.choices[1].group_id.as_deref(), Some("deepseek-official"));
+        assert_eq!(model.choices[2].group.as_deref(), Some("DeepSeek 中国"));
+        assert_eq!(model.choices[2].group_id.as_deref(), Some("deepseek-cn"));
 
         let effort = controls.effort.expect("应当认出思考强度选项");
         assert_eq!(effort.id, "reasoning_effort");

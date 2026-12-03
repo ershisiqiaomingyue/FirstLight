@@ -1,6 +1,6 @@
 # FirstLight 工作计划
 
-下一步：协议层已实证「选智能体 → 发消息 → 收流 → 切模型」（claude 走 `model=opus`，见进度末尾），接下来在桌面端窗口里把同一条链路点一遍（`npm run dev:desktop`：选智能体、发消息、收流、切模型与思考强度、重开一个会话确认档位被记住），结果记进 PLAN.md；再按 acp 分支三选一的结论决定 terminal-core 是否拉进 CLI 通道。
+下一步：设置双栏和搜索已完成。后续用量统计接入真实数据后再补入概览。账号版 Pro 的实际回复仍待余额恢复后复测。
 
 ## 进度
 - 新建 PLAN.md，运行 `rg -n 下一步 PLAN.md`，已定位当前任务。
@@ -260,3 +260,220 @@
 - 上移模型和思考强度菜单，给项目的「移出侧栏」补文件夹移出图标。npm run build 和 git diff --check 通过。真实 WebView2 用临时会话确认两个二级菜单完整位于输入框上方，项目右键菜单两项图标齐全、文字左边缘对齐。
 - 对话行固定预留 20px 运行状态位。npm run build 和 git diff --check 通过，WebView2 验证空闲、运行和停止时标题与智能体信息坐标一致。
 - 上下文用量由 ACP 结构化字段传入输入框左侧圆环，保留错误提示通道。模型菜单贴近按钮，两个子菜单共享展开状态并去掉切换动画。npm run build、cargo check --locked、git diff --check 通过。WebView2 在临时会话验收约 5px 菜单间距、连续 8 次悬停切换仅有一个展开菜单、圆环正确读取 25167/1000000。
+- 对话行距和内容宽度：用户消息与回复、连续两条用户消息都按 22px 分行；同一轮里的执行过程和正文保持 8px。内容列和输入框收进同一条居中的宽度框，左右边缘可以拖动，输入框跟着变宽。`npx tsc --noEmit` 退出码 0。
+
+## Android Toolkit 对话区迁移（2026-12-03）
+
+- 顶栏按参考图放置左侧导航折叠、当前对话标题以及 8 个后续工具占位；沿用原有复制标题、复制全文和删除菜单。
+- 在本机既有代码上合并富文本、GFM 表格、语法高亮、复制、已有消息时间和回到最新。保留本地未提交的执行日志、工具耗时、运行状态、内容列与输入框联动拖拽；未改 Composer。
+- 附件和差异预览、编辑后从历史位置继续、原生分叉依赖不同会话接口，未迁移。
+- Windows：npm test 8/8、npm run build、Tauri Rust 单测 14/14、git diff --check 通过。云端 Chromium 样例验过折叠、标题、草稿、流式滚动、富文本、复制和危险链接过滤。本机开发窗口的 WebView2 无障碍树看到了折叠按钮；窗口最小化，未切前台，未执行本机点击或截图。
+- `ConversationPage.tsx` 参照 AndroidToolkit 实现正文列拖拽，指针移动每帧只更新一次且松手提交宽度。npm run build 通过，Edge 验证快速反向拖动 8 次，拖动线均在正文之外。
+- `conversation.css` 调整悬停边线、最右侧滚动条和响应式宽度。Edge 验证宽屏贴到左右各 100px，最小 640px，窗口缩窄自动收缩，再拉宽恢复已选宽度。CUA 识别到本机窗口处于最小化，视觉核对使用 Edge 临时会话。
+`ConversationThread.tsx` 对照 AndroidToolkit 统一历史和实时工具行、思考图标、内容展开以及空详情状态。`npx tsc --noEmit` 通过。
+`execution-layout.css` 对齐 AndroidToolkit 的图标槽、次要文字、细线、等宽输出及响应式省略。`npm run build` 通过。
+`rain.css` 集中定义工具参数和输出的低对比表面 token。`git diff --check` 通过。
+`execution-layout.css` 使用工具表面 token 贴近参考图的低对比背景。`npm run build` 通过。
+- 执行过程验收：CUA 在 FirstLight 开发窗口后台展开真实历史记录，看到 1 步、思考 89 字 / 25ms、Bash 1.8s / 3 行、参数和终端输出。Edge 在 860px 用模拟数据验证历史默认收起、实时 Spinner、失败状态、工具图标、长命令不溢出、参数和键盘焦点，10 项通过。npm test 8/8，生产构建和 git diff --check 通过。验收未发起新的模型请求。
+- 参数和输出共用的工具表面 token 加深一档。rain.css 的 git diff --check 通过。
+- 执行工具标题继承次要文字色和常规字重，保留 hover 与失败颜色。execution-layout.css 修改后 npm run build 通过。
+- CUA 在 FirstLight 开发窗口截图核对 Bash 标题字重、文字色和加深后的实际输出块。参数与输出共用表面 token。
+- 将工具参数和输出块调亮，rain.css 的工具表面直接复用输入框的基础底色。npm run build 通过。
+- CUA 在 FirstLight 开发窗口截图核对参数和输出均已提亮，两个块可与对话背景区分。git diff --check 通过。
+- ResponseStream.tsx 按 Layro 附件的 typewriter 思路接收累积文本，支持完整字素、突发追赶和系统减少动态效果。npx tsc --noEmit 通过。
+- ConversationThread.tsx 使用 Rain UI UICard 包裹思考详情，实时思考和助手回复接入 ResponseStream，历史继续用 Markdown。npx tsc --noEmit 通过。
+- execution-layout.css 中思考卡片复用参数和输出的表面、圆角和滚动样式，并补键盘焦点。npm run build 通过。
+- 思考卡片和逐字显示验收：Layro 页面与注册表经浏览工具不可访问，参考用户粘贴的组件和 ibelick 上游。Edge 模拟 ACP 分批文本，验证中文、组合 emoji、追加不断流、结束后完整 Markdown、减少动态效果、历史不重播，并截图核对思考卡片。CUA 发现开发窗口最小化，桌面未做视觉验收。Impeccable 检测为 []，npm test 8/8，npm run build 和 git diff --check 通过。
+- PermissionPrompt.tsx 用 Rain UI 组合确认、范围和可重试状态，点击即提交。TS 检查通过。
+- Composer.tsx 加入授权内容区域，授权期间从消息输入切换到确认内容。TS 检查通过。
+- ConversationThread.tsx 删除消息流中的授权卡。TS 提示 ConversationPage.tsx 仍传入 onAnswer，下一步接入输入区。
+- ConversationPage.tsx 将待授权问题接入输入区，保留草稿，授权失败由当前授权面板显示。TS 检查通过。
+- 从 Layro 注册表取回 KokonutUI Ai Tool Approval 1.0.0，PermissionPrompt.tsx 移植 ApprovalCard 和 ToolInput 并保留 MIT 版权，使用 Rain UI 控件。conversation.css 调整长命令换行、滚动和焦点。ConversationThread.tsx 区分中断工具，ConversationPage.tsx 隐藏旧授权日志。生产构建通过。
+- Composer.tsx 待授权时整个输入框只显示权限面板，授权结束恢复底部控件和草稿。生产构建通过。
+- transport.rs 按权限选项类型判定授权结果，拒绝不会标成允许。lib.rs 取消待答请求、保持停止状态，并在 5 秒内未收到引擎确认时报告超时；授权只选一次性选项，停止时给未完成工具标记中断。cargo check --manifest-path src-tauri/Cargo.toml --locked 通过。
+- ACP integration.rs 验证待授权时发停止并取消请求，不会授权工具；ACP 集成测试 6/6。Edge 模拟验证整个输入框仅两枚授权按钮、长命令完整展示、旧授权日志隐藏、出错可重试、拒绝后输入与工具栏恢复。已验收截图。npm test 8/8，生产构建、TS、Impeccable 检测与 git diff --check 通过。桌面没有待授权请求，未发送真实 Claude 命令。
+- DebugPanel.tsx 增加工具授权勾选，DesktopChrome.tsx 转交调试配置，App.tsx 管理模拟开关，ConversationPage.tsx 用真实输入框预览模拟授权并缩小、右移上下文圆环。npm run build 通过。
+- CUA 在开发窗口后台点击 Debug、勾选工具授权并截图，确认显示需要授权；点击拒绝后恢复消息输入。Edge 模拟会话验证圆环按钮 24px、图标 20px、位于模型按钮左边 6px，25% 用量仍正确。git diff --check 通过。
+- execution-layout.css 使用 Rain UI 的深浅主题危险文字色。PermissionPrompt.tsx 拒绝使用 danger 变体，报错使用同一红色文字 token。TS 检查通过。
+- 上下文用量核对：标准 ACP usage_update 提供 used/size。Orca Claude 走原生 SDK getContextUsage({ detail: summary }) 并读取 categories，Codex 走 App Server thread/tokenUsage/updated，categories 为空。Rain UI 的 context-usage-ring.tsx 改为只列有数据的分类，缺分类时用总量绘制进度条。Rain UI 与 FirstLight 构建通过。
+- rain.css、execution-layout.css、PermissionPrompt.tsx、conversation.css 共用调亮的危险文字色，拒绝走 Rain UI danger。Edge 生产预览确认 32.8K / 1M、3% 进度及无空行，失败行和拒绝按钮的深色文字对比约 6.8:1 与 5.8:1。CUA 检测桌面窗口最小化，未切前台。
+- pickers.tsx 将模型选项按引擎提供的 provider 分组标题和分隔线渲染；同名异 provider 选项保留。下一步构建并验收 DeepSeek 模型菜单。
+- DeepSeek provider 分组改动：npm run build 通过（TypeScript + Vite）；下一步做桌面菜单验收并检查差异。
+- DeepSeek 分组改动验收：agent-catalog 的 dsh_session_options_split_into_model_and_effort 1/1 通过，npm test 8/8，git diff --check 通过。桌面窗口在第二次 CUA 快照时已最小化；未恢复前台，未完成真实菜单截图检查。
+- pickers.tsx 还将模型行图标改为按 provider 分组名称匹配 Rain UI ProviderLogo（GLM、Qwen、Kimi、DeepSeek 等），未知分组显示其 provider 标记；无分组时仍显示智能体图标。待重跑构建与检查。
+- provider 分组与图标的最终构建：npm run build（TypeScript + Vite）通过，npm test 8/8，git diff --check 通过。CUA 桌面窗口已最小化，未切前台；真实窗口菜单视觉验收待应用恢复后补做。
+- enginePrefs.ts 新增按智能体清除单项模型/思考/模式偏好，用于恢复引擎默认值，不向 ACP 写入界面占位值。
+- pickers.tsx provider 识别改为联合检查分组、模型名和模型值，分类与图标使用 Rain UI 规范品牌（解决泛化分组只显示 A 字母的问题）。
+- conversation.css 将模型菜单当前项的 radio 点改为 Rain UI success 绿，只改变选中指示，不染品牌图标或模型文字。
+- SettingsDialog.tsx 按用户提供的宽面板参考，将设置弹窗扩大到最高 1040×780、改宽侧栏与自适应窄窗导航，并说明智能体默认配置作用于新会话。
+- AgentSettings.tsx 接入只读 ACP 选项探测状态，并为每个智能体准备展开配置、模型刷新和默认值持久化处理。待完善展开行 UI。
+- AgentSettings.tsx 将已安装智能体改为逐项展开配置，加入默认模型/思考强度/交互模式、per-agent 刷新、空/加载/错误状态和运行入口信息。
+- AgentSettings.tsx 配置展开面板已接通每行展开箭头、默认选项和路径信息；刚修正 EngineRow 内模式选项与 ACP 选项的命名冲突。
+- AgentSettings.tsx 移除未使用 import，并用 Select 的 aria-label 提供完整字段名称，避免绑定不存在的原生 id。
+- pickers.tsx 清理 provider 推断过程，使用模型名称/ID作为通用分组的回退来源，并让模型下拉和设置默认模型选择器共用同一套分组及品牌标。
+- design.md 明确设置卡最大尺寸、逐智能体展开、provider 模型分类/品牌标、默认值来源和仅展示可生效配置的边界。
+- SettingsDialog.tsx 按新截图把弹窗宽度上限由 1040px 提至 1760px（视口两侧至少留 40px），高度上限 900px；原 1040px 对当前桌面窗口占比过小。
+- SettingsDialog.tsx 修正宽度 calc 的 CSS 空格，并覆盖 Rain UI Dialog 的 sm:max-w-lg 默认限制；宽度实际按视口 - 80px 和 1760px 上限计算。
+- tests/enginePrefs.test.mts 增加恢复智能体默认值测试，确保只清除指定项并在无其它偏好时移除该智能体记录。
+- 智能体设置与 provider 选择器最终验收：npm run build 成功，npm test 9/9，agent-catalog DeepSeek 分组解析测试 1/1，git diff --check 通过，Impeccable detect 为 []。CUA 在实际 FirstLight WebView2 窗口验证 Dialog 从默认最大宽度回退问题修复后覆盖约 93% 窗口，并展开 DeepSeek Harness 成功读取默认模型与思考强度；未启动消息请求或修改偏好。
+- options.rs 保留 ACP 模型分组的 provider id，补充两个 DeepSeek provider 的解析断言；cargo test --manifest-path crates/agent-catalog/Cargo.toml --locked dsh_session_options_split_into_model_and_effort 通过 1/1（中途修正测试夹具括号后通过）。
+- AgentSettings.tsx 将可配置智能体的整行标题、路径与空白区做成键盘可操作的展开目标，右侧通道/安装控件保持独立交互；待运行构建和桌面验收。
+- SettingsDialog.tsx 将最大尺寸调为 1440×840 CSS px，仍按视口缩放并保留 40px 两侧边距；待最大化桌面窗口检查实际占比。
+- options.rs 将 ACP provider id 与 provider 展示名分别保留，双 DeepSeek 分组解析断言校验两者不混淆；Rust 定向测试待复跑。
+- src-tauri/src/lib.rs 的选项 DTO 将 ACP provider id 原样送到前端，供菜单使用稳定分组键；待 cargo check。
+- conversation/types.ts 为 ACP 模型项增加可选 provider 分组 ID，接收后端稳定键；待前端构建。
+- pickers.tsx 使用 ACP groupId 区分 provider，按首次出现顺序将同组模型连续排列，设置页默认模型与对话模型菜单共用分组且不合并同品牌的不同 provider；待构建验证。
+- design.md 更新设置窗尺寸、整行展开可访问行为与 ACP providerId 分组约定；与页面实现保持一致。
+- SettingsDialog.tsx 在真实最大化窗口占比过高后，将上限微调为 1280×800 CSS px；响应式边距仍保留，随后用同一最大化窗口重新截图。
+- SettingsDialog.tsx 经最大化窗口实测后继续收至 1120×720 CSS px 上限，留出明确边缘空间，同时保留视口自适应；待最终截图验收。
+- AgentSettings.tsx 的刷新会明确显示重新读取到的模型数；ACP 暂时未返回模型时保留已有模型，避免刷新把选择器清空。接下来验证真实“刷新模型”按钮与默认选项。
+- SettingsDialog.tsx 最大化实测仍接近全宽后，下调设置窗上限到 960×640 CSS px；design.md 同步尺寸与模型刷新行为。刚在桌面点“刷新模型”验证到状态“已重新读取 10 个模型”，默认值仍是引擎默认（不会擅自改成某个具体模型）。
+- 本轮设置与模型分组验收：最大化桌面窗口截图确认设置窗收至约八成宽高、DSH 默认模型分组选项按 DeepSeek / DeepSeek Account / Agent2Api / Deepseek-Compony 展示；实际点击“刷新模型”后显示“已重新读取 10 个模型”，默认值仍为引擎默认。npm run build、agent-catalog 定向测试 1/1、src-tauri cargo check、git diff --check 通过；Impeccable detect 待最终复跑。CUA 后台会话结束。
+- 最终专项样式检测：Impeccable detect 返回 []；git diff --check 无空白错误。
+- agent.rs 增加隔离 ACP 探测进程读取模型选项，保护当前会话；源码已改，相关 Rust 检查将在命令接线后统一运行。
+- lib.rs 的 engine_options 命令增加 forceRefresh 分支，模型刷新走独立 ACP 探测；Rust 命令接线完成，待统一 cargo check。
+- conversation/api.ts 为 engineOptions 增加 forceRefresh 参数，供设置页请求全新进程刷新；与 Tauri 参数同名映射，待 npm 构建验证。
+- settings/ProgressBar.tsx 按 Layro @ddoemonn/progress-bar（MIT）公开源码接入适配 Rain token 的不定进度状态，响应减少动态效果；源码已记来源，待构建验证。
+- package.json 添加 Layro Progress Bar 所需 motion 14.14.0；npm install motion@14.14.0 成功（新增 5 个包）。
+- package-lock.json 锁定 motion 14.14.0 与依赖树；npm install motion@14.14.0 成功。
+- SettingsDialog.tsx 将设置导航从 172px 加宽到 220px；响应式窄屏规则保留，待桌面截图验收。
+- AgentSettings.tsx 刷新使用 forceRefresh、新目录完整替换（空结果不保留旧模型），并接入 Layro indeterminate 进度和至少 450ms 可感知反馈；设置选择器移除 w-full、刷新时禁用；待构建验证。
+- design.md 将刷新规则更新为隔离新进程、完整替换、零模型不保留旧项，记录 Layro Progress Bar 与 Select 内容宽度原则、220px 设置导航；待一致性检查。
+- 按用户反馈取消 Layro Progress Bar 和 motion 依赖；npm uninstall motion 成功移除 5 个包，改用按钮内的 Layro Spokes 转圈组件。
+- settings/ProgressBar.tsx 因用户确认不需要进度条而移除；Layro 进度条不再进入产品界面。
+- settings/Spokes.tsx 接入 Layro @turbostarter/spokes MIT 原组件，跟随 currentColor 且支持减少动态效果；已记录源码与许可，待构建检查。
+- AgentSettings.tsx 移除外置进度条和难看的空闲刷新箭头，刷新中仅在按钮内显示 Layro Spokes 分段旋转器；成功或失败状态保留为文字反馈。待构建。
+- design.md 将刷新反馈规范修正为按钮内 Layro Spokes、空闲无旋转箭头，并保留 reduced-motion 和结果文字；已关联上游组件及 MIT 源码。
+
+- AgentSettings.tsx 移除智能体重新检测按钮的空闲刷新箭头，按 design.md 使用纯文字空闲态；模型刷新仍只在加载时显示 Layro Spokes。`npm run build` 通过（Vite 有既存大 chunk 提示）。CUA 启动了新桌面窗口，但未打开设置页，故刷新按钮的屏幕状态仍待在设置页实测。
+
+- CUA 背景核对旧设置窗口仍显示常驻箭头；启动当前工作区新桌面实例，确认新会话正常打开。设置页尚未打开，未把源码检查冒充为最终界面验收。
+
+- AgentSettings.tsx 将「重新检测」和「刷新模型」从无底色的 ghost 改为 Rain UI subtle；保留空闲无箭头及刷新时按钮内 Spokes。待验证。
+- Cargo.toml 添加 noyalib 的兼容 YAML 解析能力，用于读取 DSH desktop profile 的 provider 配置并生成 FirstLight ACP patch；待 Cargo 锁定及构建验证。
+- 新增 dsh_models.rs：从用户 DSH desktop profile 定位 provider 模块、生成 `.fl/<channel>/run/probes` 下的 JSON ACP overlay，只同步 provider 配置，不触碰 DSH 原文件；待接入启动流程并验证。
+- agent.rs 在启动时读取 DSH desktop provider 配置并把 overlay 参数写入 FirstLight 自己的引擎档案；强制刷新前重写同一 overlay，隔离 ACP probe 使用同一来源。待接入模块并编译。
+- lib.rs 注册 DSH provider 同步模块，并在启动时通过 AgentBackend 初始化失败信息中止错误 profile 配置；待验证。
+- Cargo.toml 切换为本机缓存的 serde_yaml 解析器，避免 noyalib 下载网关 504 阻塞；待重新锁定和检查。
+- dsh_models.rs 将 provider block 解析改为已缓存的 serde_yaml，继续只解析独立 DSH 插件块；待验证 fixtures。
+- Cargo.lock 离线锁定 serde_yaml 与 unsafe-libyaml 成功；首次 cargo check 报借用类型错误，dsh_models.rs 已按编译器提示改为传入字符串引用，待复跑。
+- agent.rs 清理构造器拆分后的未使用 EngineProfile 导入，待 cargo check 确认无新增 warning。
+- dsh_models.rs 修正新增 overlay 单测的期望值类型；首次定向 cargo test 在测试断言处失败，待重跑。
+
+pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chunk 提示。
+- dsh_models.rs 按 desktop profile 的 provider/model ID 过滤 ACP 模型，overlay 同步 agent-default-model；新增过滤旧 provider 与过期模型的测试。待 cargo fmt、定向测试和桌面刷新验收。
+- agent.rs 对 DSH 新会话与隔离刷新回包统一应用桌面 provider 过滤。待 Rust 检查。
+- lib.rs 对 DSH 运行期 options 更新也应用 provider 过滤，避免旧项通过事件重新出现。待 Rust 检查。
+- AgentSettings.tsx 将重新检测和刷新模型改回 Rain UI secondary 默认填充底色，保留加载中的 Spokes。待构建及桌面验收。
+- dsh_models.rs 加入过滤测试 fixtures，并规避分组 JSON 可变借用冲突；cargo fmt 完成，定向测试首跑发现测试模块漏导入 json/Value，已修。准备复跑。
+- dsh_models.rs 首次过滤测试发现 default 插件缺失时 stale currentValue 未回落；已补过滤后首个有效模型兜底。待复跑。
+- dsh_models.rs 扩展模型白名单：桌面 profile 自定义 provider 严格按当前模型 ID 过滤；登录态中 ACP 动态返回的 DeepSeek / DeepSeek Account 官方分组按本次回包保留。加入测试覆盖官方模型保留和 1017 旧自定义模型剔除。待测试与重启验收。
+- unslop 轻量审阅方向：产品是本地智能体工作台；气质为安静、准确、偏技术；材料为石墨色桌面与柔和磨砂；丰富色彩只留给输入区边缘的微弱光效，设置按钮使用同一中性表面；签名细节是与输入区一致的细边缘和 hover 提亮。
+- AgentSettings.tsx 用输入区 action token 给重新检测/刷新模型设统一深灰填充、细边框和单档 hover 提亮；不把输入框彩色边缘光扩散到工具按钮。待构建及桌面验收。
+- design.md 记录设置动作按钮与输入区共享中性色 token、DeepSeek 官方账号分组动态保留规则。待规范链接与构建检查。
+- dsh_models.rs 模型过滤支持 ACP 原始分组和会话缓存的扁平 ChoiceDto；官方分组按当前登录态回包保留，默认 currentValue 必须落在实际返回的候选内。待覆盖测试。
+- agent.rs 恢复历史 ACP 会话时也过滤 DSH 模型目录，避免 resume 返回旧选项。待 Rust 检查。
+- lib.rs 对历史会话落盘选项、模型切换回包都应用同一过滤，并在启动时清理持久化旧候选。待单测和桌面验证。
+- dsh_models.rs 扩展回归测试到落盘后的扁平模型选择项，验证官方 DeepSeek Account 保留、旧 1017 移除、当前值回落到有效模型。待 fmt/test。
+- lib.rs 新增 refresh_session_options 命令：通过隔离 ACP 读取已有对话最新选项，仅在返回有效模型候选时写回，并保留仍有效的当前选择；命令接线待编译。
+- conversation/api.ts 暴露 refreshSessionOptions 前端调用；待接入选中会话生命周期并构建。
+- ConversationPage.tsx 在每次运行中首次打开 DSH 对话时隔离刷新会话选项，更新前端快照，失败时允许切换后重试；待 Rust 与前端构建。
+- `cargo fmt --manifest-path src-tauri/Cargo.toml` 与 `cargo check --manifest-path src-tauri/Cargo.toml --locked --offline` 均通过；前端构建待跑。
+- `npm run build` 通过（Vite 仍提示主 JS chunk 超过 500 KB）。
+- CUA 在 FirstLight PID 43880 / window 335340 打开旧 DSH 对话后，模型菜单现显示 DeepSeek、DeepSeek Account、Agent2Api、Deepseek-Compony 四组；展示实时官方模型及当前 desktop profile 中的自定义模型，`deepseek-v4.1-flash-1017` 未出现。当前对话选项自动持久化为有效模型，未发送新消息。
+- `git diff --check` 通过；CUA 会话已结束。窗口之后进入最小化状态，未继续做设置弹窗视觉复核。
+- 对话模型目录修复已完成。后续：观察 DSH profile 更新后，旧对话在重新打开时能否持续同步最新模型目录。
+- dsh_models.rs 修复扁平官方目录仅保留每组首项的问题。rg 已确认原始分组和扁平候选均以桌面自定义 provider 集合为边界。
+- lib.rs 修复失效模型导致的会话恢复失败，未连接会话可保存模型，实际发送前应用模型。cargo check 通过。
+- ConversationPage.tsx 已有 DeepSeek 会话发送时使用本会话模型，不从智能体全局偏好覆盖。npm run build 通过。
+- dsh_models.rs 回归用例覆盖官方 Flash 在前、Pro 在后，及旧 1017 被移除。DSH 定向测试 3 项通过。
+- CUA 在开发窗口 15596 打开旧对话，确认 DeepSeek 和 DeepSeek Account 都有 Pro，模型菜单没有 1017。独立 ACP 会话选中 DeepSeek Account 的 Pro 后实际发送得到 Insufficient Balance。旧对话未用作发送测试。
+- SettingsPage.tsx 替代设置弹窗，进入独立工作区，保留外观主题订阅与窄窗分类布局。rg 确认设置页入口。
+- DesktopChrome.tsx 将头像菜单和视图菜单连到设置页面，rg 确认路由入口。
+- App.tsx 在共享内容卡中渲染设置页，切换页面时保留对话和设置状态。rg 确认入口。
+- lib.rs 设置刷新写入后端共享目录并广播快照，对话与新会话读取该目录，旧探测不覆盖显式刷新。cargo check 通过。
+- ConversationPage.tsx 通过后端快照统一更新模型，移除会覆盖公共目录的本地回包合并。npm run build 通过。
+- design.md 更新独立设置页及模型目录同步规范。rg 已定位约定。
+- dsh_models.rs 精确移除官方路由的旧 deepseek-v4-flash，保留标准 Flash、Pro 及第三方候选。Rust 定向测试 4 项通过。
+- CUA 验收 FirstLight 开发窗口 46692。通过「视图 → 设置」进入独立页面，刷新 DeepSeek 后显示 12 个模型，返回原对话的选择器也显示 12 个。两个官方分组各保留 Flash 与 Pro，旧官方别名不再出现，原会话 codeArts-ds 仍选中。未发送消息。
+- SettingsPage.tsx 参考 AndroidToolkit，新增可以搜索的分组导航、独立滚动内容和真实设置入口概览。TypeScript 检查通过。
+- DesktopChrome.tsx 新增左侧图标栏设置入口并标记选中态，rg 确认可访问入口。
+- desktop.css 使设置齿轮和头像同在主导航底部，rg 核对布局选择器。
+- AgentSettings.tsx 对齐分类标题和检测入口。npm run build 通过。
+- design.md 更新设置双栏结构和侧栏直达入口，rg 核对规范。
+- 设置布局验收：桌面 FirstLight 已最小化，CUA 只做了窗口枚举。无头 Chrome 对构建产物实测齿轮进入非弹窗设置，模型关键词搜索、无匹配、Escape 清空、切换分类、返回后保留分类；1440、860、640 CSS px 均无横向溢出。已检查概览截图。
+- SettingsPage.tsx 移除概览并默认进入外观。rg 核对默认入口。
+- sidebar.css 在相邻对话行间居中绘制 56px 短线，保留行距。rg 核对相邻选择器。
+- design.md 同步设置默认页和对话分隔线，rg 核对两条约定。
+- 删除概览和对话短分隔线的 npm run build、git diff --check 均通过。
+- CUA 在 FirstLight 50168 截图确认默认工作区三条对话之间有两条居中短线。点击设置确认默认进入外观，查询未发现概览。
+- conversation/api.ts 缓存最近的档位与在途查询，设置强制刷新替换缓存，失败允许重试。rg 核对入口。
+- NewSessionDialog.tsx 打开即读共享目录，切换智能体时按 ID 接收结果，加载期间允许用默认档位开始。tsc 通过。
+- ConversationPage.tsx 后台预热当前智能体档位，配置按钮匹配发送按钮的 32px 尺寸。npm run build 通过。
+- ConversationPage.tsx 直接使用弹窗确认过的档位，按默认开始时不套用旧偏好。rg 已核对发送入口。
+- design.md 记录配置按钮尺寸及档位预热、共享、默认档位行为。rg 已核对。
+- 档位预热验收：CUA 在开发版 50168 打开弹窗，首次快照已有本机 Claude 模型和思考强度。无头 Chrome 模拟慢速 Codex，确认按钮同为 32px，请求在打开前发起并复用一次，加载期间可按默认档位开始，重开即时复用。最终构建、git diff --check 通过。
+- lib.rs 修正 DeepSeek 恢复提示，说明配置缺失与上下文重建。cargo check 通过。
+- ConversationThread.tsx 将会话恢复提示渲染为独立系统提示，兼容已存下的旧文案。npm run build 与 git diff --check 通过。
+- CUA 打开既有 DeepSeek 测试会话，确认旧记录显示新文案并被标记为系统提示。未发新消息。
+- 新增 RemoveWorkspaceItemDialog.tsx，复用 Rain UI AlertDialog，分别说明删除对话与移出项目的后果。rg 核对组件。
+- ConversationPage.tsx 将侧栏和标题菜单的会话删除以及项目移出接入 Rain UI 确认框。npm run build 通过。
+- CUA 在开发版打开现有 Codex 对话的 Rain UI 删除确认并取消。无头 Chrome 模拟数据核对两种弹窗、初始焦点在取消、取消不执行和确认后只执行对应动作。git diff --check 通过。
+- rain.css 统一鲜红危险文字 token，定义确认按钮饱和红底，并移除失败状态文字混色。rg 已核对。
+- RemoveWorkspaceItemDialog.tsx 确认删除使用 Rain UI 实心 destructive 变体。rg 已核对。
+- design.md 记录危险菜单、失败状态和实心删除按钮的配色规则。rg 已核对。
+- 两种主题共用实心删除按钮的红底白字。无头 Chrome 验证菜单默认与 hover、工具失败的鲜红字，实心删除红底白字及浅色失败色。最终构建和 git diff --check 均通过。
+- CUA 在开发版走过删除确认并取消，未删除真实对话。颜色数值以浏览器计算样式验收。
+- rain.css 调低危险文字和删除确认背景的红色饱和度，rg 核对主题色值。
+- design.md 同步较柔和的危险色规则，rg 已核对。
+- 危险色微调后 npm run build 和 git diff --check 通过。
+- rain.css 压深深色主题的内容卡、输入区和表面反光，保留浅色配比和工具面板底色。rg 核对变量。
+- Composer.tsx 把目录加号接到输入区共用按钮样式。rg 核对入口。
+- pickers.tsx 智能体、模式和模型选择器使用同一输入区控件样式。rg 核对三个入口。
+- conversation.css 统一目录加号和选择器的细边框、背景、hover 和键盘焦点。rg 核对状态。
+- design.md 记录内容卡、输入区和加号／选择器的配色层级。rg 核对表格。
+- npm run build 与 git diff --check 通过。Chrome 核对内容卡和导航背景的层级、加号与选择器同底色、hover 提亮、键盘焦点和浅色配比。CUA 截图核对桌面内容卡、输入区和选择器，已结束会话。
+- rain.css 深色内容卡改为比导航更深的独立底色，外框反光从 12% 降到 5%，新增轻微控件内高光。rg 已核对。
+- conversation.css 选择器和加号改用柔和内高光，键盘焦点保留独立描边。rg 核对样式。
+- design.md 更新独立内容卡底色与输入区柔边规则。rg 核对约定。
+- CUA 前后同窗口截图取样：深色主内容卡由 RGB(18,18,18) 降到 RGB(8,8,8)，顶部菜单 RGB(12,12,12)。截图确认输入框外框与选择器边缘弱化。npm run build、git diff --check 通过。
+- rain.css 将深色主内容卡从近黑调回较浅的中性深灰。rg 确认仅修改深色卡片底色。
+- design.md 更正内容卡和导航的明度关系。rg 核对。
+- 构建与 git diff --check 通过。CUA 重新截图取样，核实主内容卡为 #1B1B1B，顶部菜单 #0C0C0C。
+- SettingsPage.tsx 外观卡片使用 Rain UI outline，与智能体分组共用内容区底色。rg 已核对。
+- DesktopChrome.tsx 移除左下角本机用户按钮及弹层，保留设置齿轮。rg 已核对。
+- design.md 同步设置入口和卡片底色。rg 已核对。
+- 外观卡片及导航调整构建通过，清理 DesktopChrome.tsx 空行后 git diff --check 通过。
+- CUA 确认左下仅有设置齿轮，仍可进入两个设置分类。真实桌面截图取样确认外观卡片和智能体分组底色一致。
+- AgentSettings.tsx 用 Rain UI Switch 切换对话启用状态，收起行仅保留名称和图标，运行路径留在展开详情。rg 已核对。
+- settings.css 定义设置页选择器共用底色、悬停和键盘焦点。rg 核对样式。
+- SettingsPage.tsx 颜色主题接入与智能体默认档位同尺寸同底色的 Select。rg 核对。
+- Rain UI 新增官方 Qoder、ZCode、OpenCode 的 PNG 和内联标记。PIL 成功验证三个 PNG 的格式、尺寸与可读性。
+- Rain UI ProviderLogo.tsx 增加三个品牌名称，rg 核对导出名称。
+- Rain UI assets/providers/README.md 记录新图标官方来源。rg 核对三项。
+- pickers.tsx 将智能体目录全部十项接入 Rain UI ProviderLogo。rg 核对映射。
+- agentMode.ts 保留已有偏好值，移除旧下拉选项，并过滤未接入对话的智能体。rg 已核对。
+- ConversationPage.tsx 选中智能体停用后自动换到可用项，清除失效的新会话配置。rg 已核对。
+- DebugPanel.tsx 将旧的设为 CLI 文案同步为未启用。rg 已核对。
+- design.md 同步智能体启用开关和设置 Select 的统一样式。rg 已核对。
+- AgentSettings.tsx 将开关统一放在每行最右侧。rg 核对。
+- Rain UI 初次打包受到 Windows 临时文件访问限制，改用项目隔离临时目录后 npm run build 成功，CSS 与 d.ts 已生成。
+- Rain UI 将 ZCode 网页 favicon 换成官方桌面构建的 64px 黑底白 Z 图标，校验 PNG 与内联数据。
+- Rain UI assets/providers/README.md 将 ZCode 来源更换为固定提交里的官方桌面图标。两仓本轮文件 git diff --check 通过。
+- Rain UI 和 FirstLight 最终构建通过。Chrome 用构建产物核验十个品牌标均实际加载、ZCode 渲染资源与官方 PNG 字节一致、两个设置 Select 底色圆角高度一致、停用智能体从新对话选项移除。
+- agent-catalog 识别 ZCode 桌面目录，一键安装使用 WinGet 核实包 ID 与 Kimi 官方 npm 包。rg 核对目录。
+- Cargo 清单接入 core-libs/os-core；ACP transport 在新引擎进程启动时应用共享代理配置，待 Cargo 检查。
+- agent_packages.rs 实现异步本机／远程版本、WinGet 和 npm 安装更新、超时与单安装任务。rg 核对入口。
+- lib.rs 接入版本、安装更新与网络代理命令，安装后重探测并广播。rg 核对注册。
+- storage.rs 与 network_settings.rs 将共享代理配置保存到独立发行通道的 config/network.json，读异常不阻断主窗口。rg 核对接线。
+- conversation/api.ts 与 types.ts 接入版本查询与安装更新参数，移除旧手动链接字段。rg 核对。
+- AgentSettings.tsx 每次打开时限并发读十个版本，显示远程差异，安装与更新按钮用 Spokes 转圈，展开箭头右对齐。rg 已核对。
+- NetworkSettings.tsx 与 SettingsPage.tsx 加入独立网络代理页。DebugPanel.tsx 同步 WinGet 安装文案，rg 核对入口。
+- 本机 FirstLight 开发版通过 CUA 验证 ZCode 已安装 4.0.0、远程 4.1.2、更新按钮、可安装分组及网络代理控件。AgentSettings.tsx 将本地版本加标签，放在智能体名称后并留间距。
+- network_settings.rs 与 lib.rs 接入 os-core 自带代理检测，在阻塞线程执行。NetworkSettings.tsx 在保存左侧加入自动检测并列出可选代理，选择后填写地址，保存时生效。npm run build 成功，npm test 9/9。design.md 已记录。
+- NetworkSettings.tsx 候选名称与地址提供可读间隔。network_settings.rs 从 Windows 监听端口归属识别 Clash，CUA 在开发版 PID 25372 验证候选「Clash Verge · Windows 系统代理 http://127.0.0.1:7890」。模拟桌面 API 的 Chromium 验证了自动检测位置、选择后填充地址及单独保存。Rust 单测 20/20。
+- AgentSettings.tsx 将远程版本移到本地版本右侧，两者同列并间隔 12px。npm run build 通过，900px Chromium 模拟桌面验证名称、本地、远程、更新的顺序。design.md 已同步。
+- package.json / package-lock.json 添加 Sonner 直接依赖，npm install --offline 成功。
+- App.tsx / rain.css 配置应用级 Sonner 与主题颜色。NetworkSettings.tsx / AgentSettings.tsx 统一按钮和操作反馈，禁用开关接 Rain UI Tooltip。首次 npm run build 通过。design.md 记录按钮变体、状态与反馈场景。
+- settings.css 统一次级按钮悬停状态。Chromium 验证禁用开关 Tooltip 悬停、键盘聚焦及 Escape，验证保存和检测的颜色、描边、圆角、高度一致，保存忙碌态和 Sonner 成功／失败反馈。npm test 9/9。
+- FirstLight 开发版 CUA 确认 ZCode 启用说明、开关禁用状态及网络保存按钮；最终 npm run build 和 git diff --check 通过。保存结果由模拟桌面接口验证，未写入实际代理配置。

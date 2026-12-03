@@ -39,6 +39,7 @@ impl SessionStore {
                 session.notice = Some("上次运行在应用关闭时中断。".into());
             }
             session.orb = "breathing".into();
+            session.enrich_tools();
             Ok(session)
         })
         .collect()

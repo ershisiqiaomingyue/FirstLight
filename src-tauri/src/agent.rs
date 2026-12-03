@@ -5,10 +5,11 @@
 //! configOptions、权限请求）都在 `acp-core` 里实现，这里不再写第二遍。
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use acp_core::{
-    AcpError, AcpResult, AcpSessionEvent, EngineInfo, EngineManager, EngineStore, PermissionPolicy,
-    SessionView,
+    builtin_presets, AcpError, AcpResult, AcpSessionEvent, EngineInfo, EngineManager, EngineStore,
+    PermissionPolicy, SessionView,
 };
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -119,14 +120,45 @@ pub struct Opened {
 /// 所有引擎共用的一个管理入口（内部按 engine id 分桶）。
 pub struct AgentBackend {
     manager: EngineManager,
+    store_path: PathBuf,
 }
 
 impl AgentBackend {
     /// `store_path` 是引擎配置落盘的位置，放用户 appdata，不写安装目录。
-    pub fn new(store_path: PathBuf) -> Self {
-        Self {
-            manager: EngineManager::new(EngineStore::new(store_path)),
+    pub fn new(store_path: PathBuf) -> Result<Self, String> {
+        let overlay_path = crate::dsh_models::overlay_path(&store_path);
+        let overlay = crate::dsh_models::sync_overlay(&store_path)?;
+        let store = EngineStore::new(&store_path);
+        let mut saved = store.load().map_err(|error| error.to_string())?;
+        let saved_index = saved.iter().position(|profile| profile.id == "dsh");
+        let mut profile = saved_index
+            .and_then(|index| saved.get(index).cloned())
+            .or_else(|| {
+                builtin_presets()
+                    .into_iter()
+                    .find(|preset| preset.profile.id == "dsh")
+                    .map(|preset| preset.profile)
+            });
+        if let Some(profile) = profile.as_mut() {
+            let previous_args = profile.args.clone();
+            crate::dsh_models::apply_overlay_arg(
+                &mut profile.args,
+                overlay.as_deref(),
+                &overlay_path,
+            );
+            if profile.args != previous_args || saved_index.is_none() && overlay.is_some() {
+                if let Some(index) = saved_index {
+                    saved[index] = profile.clone();
+                } else if overlay.is_some() {
+                    saved.push(profile.clone());
+                }
+                store.save(&saved).map_err(|error| error.to_string())?;
+            }
         }
+        Ok(Self {
+            manager: EngineManager::new(store),
+            store_path,
+        })
     }
 
     /// 连上引擎 → 拿到（或复用）会话 → 订阅它的事件。
@@ -142,12 +174,62 @@ impl AgentBackend {
     ) -> AcpResult<Opened> {
         let preset = preset_id(engine_id)?;
         let info = self.manager.connect(preset).await?;
-        let view = self
+        let mut view = self
             .manager
             .new_session(preset, conversation_key, cwd.to_path_buf(), policy)
             .await?;
+        if engine_id == "dsh" {
+            crate::dsh_models::filter_options(&mut view.config_options);
+        }
         let events = self.manager.subscribe(preset, conversation_key).await?;
         Ok(Opened { info, view, events })
+    }
+
+    /// 在隔离的 ACP 进程里重新读取智能体选项，避免复用正在运行的旧进程缓存，
+    /// 也不影响用户当前的对话会话。
+    pub async fn refresh_options(&self, engine_id: &str, cwd: &Path) -> AcpResult<Vec<Value>> {
+        let preset = preset_id(engine_id)?;
+        let mut profile = self.manager.profile(preset).await?;
+        if engine_id == "dsh" {
+            let overlay = crate::dsh_models::sync_overlay(&self.store_path).map_err(|reason| {
+                AcpError::InvalidProfile {
+                    profile: "dsh".into(),
+                    reason,
+                }
+            })?;
+            crate::dsh_models::apply_overlay_arg(
+                &mut profile.args,
+                overlay.as_deref(),
+                &crate::dsh_models::overlay_path(&self.store_path),
+            );
+        }
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        let store_path = std::env::temp_dir().join(format!(
+            "firstlight-options-{}-{nonce}.json",
+            std::process::id()
+        ));
+        let probe = EngineManager::new(EngineStore::new(&store_path));
+        probe.upsert_profile(profile).await?;
+        let key = format!("options-{}-{nonce}", std::process::id());
+        let result = async {
+            probe.connect(preset).await?;
+            let view = probe
+                .new_session(preset, &key, cwd.to_path_buf(), PermissionPolicy::DenyAll)
+                .await?;
+            let mut options = view.config_options;
+            if engine_id == "dsh" {
+                crate::dsh_models::filter_options(&mut options);
+            }
+            Ok(options)
+        }
+        .await;
+        probe.close_session(preset, &key).await;
+        probe.shutdown_all().await;
+        let _ = std::fs::remove_file(store_path);
+        result
     }
 
     pub async fn prompt(
@@ -169,9 +251,19 @@ impl AgentBackend {
     ) -> AcpResult<Opened> {
         let preset = preset_id(engine_id)?;
         let info = self.manager.connect(preset).await?;
-        let view = self.manager.resume_session(
-            preset, conversation_key, acp_session_id, cwd.to_path_buf(), PermissionPolicy::Ask,
-        ).await?;
+        let mut view = self
+            .manager
+            .resume_session(
+                preset,
+                conversation_key,
+                acp_session_id,
+                cwd.to_path_buf(),
+                PermissionPolicy::Ask,
+            )
+            .await?;
+        if engine_id == "dsh" {
+            crate::dsh_models::filter_options(&mut view.config_options);
+        }
         let events = self.manager.subscribe(preset, conversation_key).await?;
         Ok(Opened { info, view, events })
     }

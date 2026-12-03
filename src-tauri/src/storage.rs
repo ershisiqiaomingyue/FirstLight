@@ -36,6 +36,10 @@ impl StoragePaths {
         self.root.join("config").join("engines.json")
     }
 
+    pub fn network_settings(&self) -> PathBuf {
+        self.root.join("config").join("network.json")
+    }
+
     pub fn session_store(&self) -> PathBuf {
         self.root.join("sessions").join("conversations.sqlite3")
     }

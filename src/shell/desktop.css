@@ -101,7 +101,7 @@
   color: hsl(var(--foreground));
 }
 
-.desktop-nav-item[aria-label="本机用户"] {
+.desktop-nav-item[data-destination="settings"] {
   margin-top: auto;
 }
 
