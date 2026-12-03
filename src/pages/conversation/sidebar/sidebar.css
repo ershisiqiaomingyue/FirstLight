@@ -139,8 +139,8 @@
 .workspace-bots {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  margin-top: 4px;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .workspace-bot {
@@ -262,6 +262,13 @@
   padding-block: 4px;
 }
 
+.workspace-session-status {
+  display: grid;
+  flex: 0 0 20px;
+  height: 20px;
+  place-items: center;
+}
+
 .workspace-session-copy {
   display: grid;
   flex: 1;
@@ -308,7 +315,30 @@
   color: hsl(var(--foreground));
 }
 
+/* 目录行右侧的加号：平时安静，指针进到这一行（或 Tab 到它）才提亮。 */
+.workspace-project summary > .workspace-project-add {
+  flex: none;
+  margin-left: auto;
+  opacity: 0.55;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.workspace-project summary:hover > .workspace-project-add,
+.workspace-project summary:focus-within > .workspace-project-add {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-project summary > .workspace-project-add {
+    transition: none;
+  }
+}
+
 .workspace-project ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 4px;
   margin-left: 10px;
 }
 

@@ -58,6 +58,7 @@ export interface Session {
   startedAt: number | null;
   permission: Permission | null;
   notice: string | null;
+  contextUsage: { used: number; capacity: number | null } | null;
   /** 引擎进程已经连着（`session/new` 走完了），选项才可信。 */
   connected: boolean;
   options: Option[];

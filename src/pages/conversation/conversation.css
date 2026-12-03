@@ -10,6 +10,15 @@
   grid-area: sidebar;
 }
 
+.conversation-page[data-sidebar-hidden="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "conversation";
+}
+
+.conversation-page[data-sidebar-hidden="true"] > .workspace-sidebar {
+  display: none;
+}
+
 .workspace-conversation {
   grid-area: conversation;
   position: relative;
@@ -34,6 +43,23 @@
   padding-bottom: 148px;
 }
 
+.conversation-header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  margin-inline-start: 1px;
+  padding-inline: 20px;
+  background: var(--desktop-content-surface);
+  border-bottom: 1px solid hsl(var(--border) / 0.55);
+}
+
+.conversation-header + .workspace-thread {
+  inset-block-start: 48px;
+}
+
 .workspace-composer {
   position: absolute;
   inset: auto 22px 26px;
@@ -43,6 +69,10 @@
 .workspace-composer > div {
   max-width: 640px;
   pointer-events: auto;
+}
+
+.conversation-model-submenu[data-state] {
+  animation: none;
 }
 
 .workspace-welcome {

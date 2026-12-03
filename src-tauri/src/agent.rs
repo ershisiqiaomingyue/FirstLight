@@ -160,6 +160,22 @@ impl AgentBackend {
         self.manager.prompt(preset, conversation_key, text).await
     }
 
+    pub async fn resume(
+        &self,
+        engine_id: &str,
+        conversation_key: &str,
+        acp_session_id: &str,
+        cwd: &Path,
+    ) -> AcpResult<Opened> {
+        let preset = preset_id(engine_id)?;
+        let info = self.manager.connect(preset).await?;
+        let view = self.manager.resume_session(
+            preset, conversation_key, acp_session_id, cwd.to_path_buf(), PermissionPolicy::Ask,
+        ).await?;
+        let events = self.manager.subscribe(preset, conversation_key).await?;
+        Ok(Opened { info, view, events })
+    }
+
     pub async fn cancel(&self, engine_id: &str, conversation_key: &str) -> AcpResult<()> {
         let preset = preset_id(engine_id)?;
         self.manager.cancel(preset, conversation_key).await
@@ -190,6 +206,17 @@ impl AgentBackend {
         self.manager
             .set_config_option(preset, conversation_key, option_id, value_id)
             .await
+    }
+
+    /// 关掉一个临时会话，不碰同一引擎上的其它会话。
+    ///
+    /// 新建会话前探档位走的就是这条路：开一个只活几秒的会话读 `configOptions`，读完关掉。
+    /// 引擎进程本身由 manager 复用，这里不杀。
+    pub async fn close(&self, engine_id: &str, conversation_key: &str) {
+        let Ok(preset) = preset_id(engine_id) else {
+            return;
+        };
+        self.manager.close_session(preset, conversation_key).await;
     }
 
     /// 退出前把所有引擎子进程收掉。不做这一步的话，`npm` / `dsh` / `gemini`

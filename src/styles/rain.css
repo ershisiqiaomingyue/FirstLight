@@ -41,3 +41,33 @@
     @apply border-border;
   }
 }
+
+/*
+ * rain-ui 的对话框关闭键是 DialogContent 的直系子元素，只有透明度变化；
+ * 深色底上 hover 等于没反馈，键盘焦点也看不见。补一个可见的落点。
+ * 写在层外：rain-ui 用 utilities 定死 opacity，base 层压不过它。
+ */
+[data-slot="dialog-content"] > button:last-child {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: hsl(var(--foreground));
+  opacity: 0.7;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
+}
+
+[data-slot="dialog-content"] > button:last-child:hover {
+  background: var(--desktop-selection);
+  color: hsl(var(--foreground));
+  opacity: 1;
+}
+
+[data-slot="dialog-content"] > button:last-child:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}

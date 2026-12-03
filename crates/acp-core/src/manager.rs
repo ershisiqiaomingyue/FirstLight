@@ -609,7 +609,11 @@ impl EngineManager {
         conversation_key: &str,
         text: String,
     ) -> AcpResult<()> {
-        let prompt_key = format!("{engine_id}|{conversation_key}");
+        let acp_session_id = self.engines.read().await
+            .get(engine_id)
+            .and_then(|engine| engine.by_conversation.get(conversation_key).cloned())
+            .ok_or_else(|| AcpError::SessionNotFound(conversation_key.to_string()))?;
+        let prompt_key = format!("{engine_id}|{acp_session_id}");
         {
             let mut guards = self.prompt_guards.lock().await;
             if guards.contains_key(&prompt_key) {
@@ -695,8 +699,8 @@ impl EngineManager {
                     let _ = events.send(AcpSessionEvent::Usage(usage.to_agent_usage_json()));
                 }
             }
-            let _ = events.send(AcpSessionEvent::PromptFinished(outcome));
             guards.lock().await.remove(&prompt_key);
+            let _ = events.send(AcpSessionEvent::PromptFinished(outcome));
         });
         Ok(())
     }

@@ -1,7 +1,10 @@
-import { useRef, useState } from "react";
-import { AppIcon, Badge, Button, Input, ProviderLogo, type ProviderId } from "rain-ui";
+import { useRef, useState, type MouseEvent } from "react";
+import { ContextMenu, type ContextMenuItem } from "rain-ui";
+import { AgentIcon, modelLabel } from "../pickers";
+import { AppIcon, Badge, Button, Input } from "rain-ui";
 import { BotSidebarNewMenu, BotSidebarOptionsMenu, type BotSidebarOptions } from "./BotSidebarMenus";
-import { sessionMarker } from "../effects";
+import { sessionMarker, visibleOrb } from "../effects";
+import { ThinkingOrb } from "thinking-orbs";
 import type { Session } from "../types";
 import "./sidebar.css";
 
@@ -37,29 +40,30 @@ const previewBots: PreviewBot[] = [
 
 const previewProject = { name: "FirstLight", session: "Codex Chat", engineId: "codex", engineName: "Codex", time: "3h" };
 
-const agentBrands: Partial<Record<string, ProviderId>> = {
-  codex: "openai",
-  "codex-acp": "openai",
-  openai: "openai",
-  claude: "anthropic",
-  "claude-code": "anthropic",
-  "claude-acp": "anthropic",
-  gemini: "gemini",
-};
-
 export function workspaceName(path: string) {
   const parts = path.split(/[/\\]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
 }
 
-export function WorkspaceSidebar({ sessions, openedProjects, selectedId, preview, onOpen, onAddProject }: {
+export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, selectedId, preview, onOpen, onAddProject, onNewSession, onRemoveProject, onDeleteSession }: {
   sessions: Session[];
   openedProjects: string[];
+  defaultWorkspace: string;
   selectedId: string | undefined;
   preview: boolean;
   onOpen: (id: string) => void;
   onAddProject: () => void;
+  /** 目录行上的 `+`：在这个项目里新起会话（弹窗选智能体与模型）。 */
+  onNewSession: (path: string) => void;
+  onRemoveProject: (path: string) => void;
+  onDeleteSession: (session: Session) => void;
 }) {
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement; items: ContextMenuItem[] } | null>(null);
+  function showMenu(event: MouseEvent<HTMLElement>, items: ContextMenuItem[]) {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ x: event.clientX, y: event.clientY, trigger: event.currentTarget, items });
+  }
   const [search, setSearch] = useState("");
   const [previewSelection, setPreviewSelection] = useState("代码提交");
   const [botOptions, setBotOptions] = useState<BotSidebarOptions>({ sort: "manual", hidePaused: false, hideSleeping: false });
@@ -67,11 +71,13 @@ export function WorkspaceSidebar({ sessions, openedProjects, selectedId, preview
   const searchRef = useRef<HTMLInputElement>(null);
   const query = search.trim().toLowerCase();
   const projects = new Map<string, Session[]>();
+  if (defaultWorkspace) projects.set(defaultWorkspace, []);
   for (const path of openedProjects) {
     if (path.toLowerCase().includes(query)) projects.set(path, []);
   }
   for (const session of sessions) {
-    if (![session.workspace, session.title, session.engineName].some((value) => value.toLowerCase().includes(query))) continue;
+    const model = modelLabel(session.options.find((item) => item.kind === "model"));
+    if (![session.workspace, session.title, session.engineName, model ?? ""].some((value) => value.toLowerCase().includes(query))) continue;
     const project = projects.get(session.workspace);
     if (project) project.push(session);
     else projects.set(session.workspace, [session]);
@@ -178,6 +184,7 @@ export function WorkspaceSidebar({ sessions, openedProjects, selectedId, preview
                   aria-pressed={previewSelection === previewProject.session}
                   onClick={() => setPreviewSelection(previewProject.session)}
                 >
+                  <span className="workspace-session-status" aria-hidden="true" />
                   <span className="workspace-session-copy">
                     <span className="truncate">{previewProject.session}</span>
                     <ConversationAgent id={previewProject.engineId} name={previewProject.engineName} />
@@ -191,15 +198,39 @@ export function WorkspaceSidebar({ sessions, openedProjects, selectedId, preview
         {projects.size === 0 && !showPreviewProject ? <p className="workspace-empty">{query ? "没有匹配的项目" : "暂无项目"}</p> : null}
         {[...projects].map(([path, items]) => (
           <details className="workspace-project" key={path} open>
-            <summary title={path}>
+            <summary title={path} onContextMenu={(event) => showMenu(event, [
+              { label: "新建对话", icon: <AppIcon name="plus" size={15} />, onSelect: () => onNewSession(path) },
+              ...(path === defaultWorkspace ? [] : [{
+                label: "移出侧栏",
+                icon: <AppIcon name="folder-output" size={15} />,
+                danger: true,
+                onSelect: () => onRemoveProject(path),
+              }]),
+            ])}>
               <AppIcon name="chevron-right" className="workspace-disclosure size-3.5 shrink-0" aria-hidden="true" />
               <AppIcon name="folder" className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{workspaceName(path)}</span>
+              <span className="truncate">{path === defaultWorkspace ? "默认工作区" : workspaceName(path)}</span>
+              {/* 目录行上的加号：在这个项目里新起一个会话，先挑智能体和模型。
+                  它在 summary 里，不挡住冒泡的话点一下会把目录折叠掉。 */}
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="workspace-project-add"
+                icon={<AppIcon name="plus" />}
+                aria-label={`在 ${workspaceName(path)} 中新建会话`}
+                title="新建会话"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onNewSession(path);
+                }}
+              />
             </summary>
             {items.length === 0 ? <p className="workspace-empty">暂无对话</p> : null}
             <ul>
               {items.map((item) => {
                 const marker = sessionMarker(item.phase);
+                const orb = visibleOrb(item.phase, item.orb);
                 return (
                   <li key={item.id}>
                     <Button
@@ -207,12 +238,23 @@ export function WorkspaceSidebar({ sessions, openedProjects, selectedId, preview
                       className="workspace-session"
                       aria-current={item.id === selectedId ? "page" : undefined}
                       onClick={() => onOpen(item.id)}
+                      onContextMenu={(event) => showMenu(event, [
+                        { label: "删除对话", icon: <AppIcon name="trash" size={15} />, danger: true, onSelect: () => onDeleteSession(item) },
+                      ])}
                     >
+                      <span className="workspace-session-status"
+                        role={orb ? "img" : undefined}
+                        aria-label={orb ? item.phaseLabel || "运行中" : undefined}
+                        aria-hidden={!orb}
+                        title={orb ? item.phaseLabel : undefined}>
+                        {orb && <ThinkingOrb state={orb} size={20} theme="auto" aria-hidden="true" />}
+                      </span>
                       <span className="workspace-session-copy">
                         <span className="truncate">{item.title}</span>
-                        <ConversationAgent id={item.engineId} name={item.engineName} />
+                        <ConversationAgent id={item.engineId} name={item.engineName}
+                          model={modelLabel(item.options.find((option) => option.kind === "model"))} />
                       </span>
-                      {marker ? <Badge variant={item.phase === "waiting_permission" ? "warning" : "muted"}>{marker}</Badge> : null}
+                      {marker && !orb ? <Badge variant="warning">{marker}</Badge> : null}
                     </Button>
                   </li>
                 );
@@ -221,16 +263,17 @@ export function WorkspaceSidebar({ sessions, openedProjects, selectedId, preview
           </details>
         ))}
       </details>
+      {menu && <ContextMenu {...menu} label="对话导航操作" onClose={() => setMenu(null)} />}
     </aside>
   );
 }
 
-function ConversationAgent({ id, name }: { id: string; name: string }) {
-  const brand = agentBrands[id];
+function ConversationAgent({ id, name, model }: { id: string; name: string; model?: string }) {
   return (
     <span className="workspace-session-agent">
-      {brand ? <ProviderLogo provider={brand} size={13} data-provider={brand} /> : <AppIcon name="bot" className="size-[13px]" aria-hidden="true" />}
+      <AgentIcon id={id} />
       <span className="truncate">{name}</span>
+      {model && <span className="truncate" title={model}>· {model}</span>}
     </span>
   );
 }

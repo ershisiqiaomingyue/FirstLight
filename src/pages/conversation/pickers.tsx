@@ -1,155 +1,166 @@
+import { useState } from "react";
 import {
-  ModelProviderPicker,
-  Select,
-  type ProviderOption,
-  type ReasoningLevel,
-  type SelectOption,
+  AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenuSubTrigger, DropdownMenuTrigger, ProviderLogo, Select,
+  type ProviderId, type SelectOption,
 } from "rain-ui";
-import type { Engine, Option, Session } from "./types";
+import type { Engine, Option } from "./types";
 
-const statusLabel: Record<string, string> = {
-  ready: "已就绪",
-  missing: "未安装",
-  unsupported: "不支持对话",
+const brands: Partial<Record<string, ProviderId>> = {
+  codex: "openai", claude: "anthropic", gemini: "gemini", dsh: "deepseek", deepseek: "deepseek",
 };
 
-/** 智能体选择：按目录分档（一级 / 二级 / 三级 / 其他），没装上的看得见但选不了。 */
-export function AgentPicker({
-  engines,
-  value,
-  disabled,
-  onChange,
-}: {
+export function AgentIcon({ id }: { id: string }) {
+  const brand = brands[id] ?? brands[id.replace(/-(acp|code|cli)$/, "")];
+  return brand ? <ProviderLogo provider={brand} size={15} /> : <AppIcon name="bot" size={15} aria-hidden />;
+}
+
+const modeLabels: Record<string, string> = {
+  default: "默认", acceptedits: "接受编辑", plan: "计划模式",
+  bypasspermissions: "跳过权限确认", dontask: "不询问",
+  ask: "询问确认", build: "执行模式", auto: "自动",
+  accept: "接受编辑", normal: "默认", delegate: "委托模式",
+  yolo: "自动批准", autoedit: "自动编辑",
+  readonly: "只读", workspacewrite: "工作区可写",
+  agent: "智能体模式", agentfullaccess: "智能体完全访问", fullaccess: "完全访问",
+};
+
+const effortLabels: Record<string, string> = {
+  default: "默认", off: "关闭", low: "低", medium: "中", high: "高",
+  xhigh: "极高", max: "最大", ultra: "超强",
+};
+
+export function optionChoices(option: Option, engineId?: string): SelectOption[] {
+  return option.choices.map((choice) => ({
+    value: choice.value,
+    label: option.kind === "mode"
+      ? modeLabels[choice.value.toLowerCase().replace(/[^a-z]/g, "")] ??
+        modeLabels[choice.label.toLowerCase().replace(/[^a-z]/g, "")] ?? choice.label
+      : option.kind === "effort" ? effortLabels[choice.value] ?? choice.label : choice.label,
+    leading: option.kind === "model" && engineId ? <AgentIcon id={engineId} /> : undefined,
+    group: option.kind === "model" && choice.group ? { id: choice.group, label: choice.group } : undefined,
+  }));
+}
+
+export function modelLabel(option?: Option) {
+  return option?.choices.find((choice) => choice.value === option.current)?.label;
+}
+
+export function engineSelectOptions(engines: Engine[]): SelectOption[] {
+  return [...engines]
+    .sort((a, b) => Number(a.status !== "ready") - Number(b.status !== "ready"))
+    .map((engine) => ({
+      label: engine.name,
+      value: engine.id,
+      leading: <AgentIcon id={engine.id} />,
+      description: engine.status === "ready" ? undefined : engine.detail,
+      disabled: engine.status !== "ready",
+    }));
+}
+
+type AgentPickerProps = {
   engines: Engine[];
   value: string;
-  disabled: boolean;
+  disabled?: boolean;
+  inDialog?: boolean;
   onChange: (engineId: string) => void;
-}) {
-  const options: SelectOption[] = engines.map((engine) => ({
-    label: engine.name,
-    value: engine.id,
-    group: { id: engine.tier, label: engine.tier },
-    // 未就绪时把原因写在第二行：是没装、缺依赖，还是这条通道根本不支持对话。
-    description: engine.status === "ready" ? engine.detail : `${statusLabel[engine.status] ?? engine.status} · ${engine.detail}`,
-    disabled: engine.status !== "ready",
-    trailing: engine.status === "ready" ? undefined : statusLabel[engine.status] ?? engine.status,
-  }));
+};
 
+export function AgentPicker({ engines, value, disabled, inDialog, onChange }: AgentPickerProps) {
   return (
     <Select
-      options={options}
+      options={engineSelectOptions(engines)}
       value={value}
       onChange={onChange}
-      size="sm"
+      size={inDialog ? "md" : "sm"}
       disabled={disabled}
       placeholder="选择智能体"
       aria-label="选择智能体"
-      className="w-auto max-w-52 shrink-0 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
+      className={inDialog ? "w-full" : "w-auto max-w-44 rounded-full border-transparent bg-secondary shadow-none"}
     />
   );
 }
 
-/**
- * 把模型选项按 `group`（供应商）拆成 picker 要的两层。
- *
- * dsh 这类引擎的模型 value 是 `["deepseek-official","deepseek-v4-flash"]` 这种复合串，
- * 只能原样回给 `session/set_config_option`，所以 value 就是选项值本身，label 才给人看。
- */
-function modelProviders(
-  option: Option,
-  engineName: string,
-  supportsReasoning: boolean,
-): { providers: ProviderOption[]; providerId: string } {
-  const groups = new Map<string, ProviderOption>();
-  for (const choice of option.choices) {
-    const key = choice.group ?? engineName;
-    const provider = groups.get(key) ?? { id: key, name: key, models: [] };
-    provider.models.push({
-      id: choice.value,
-      name: choice.label,
-      description: choice.description ?? undefined,
-      // picker 靠这个开关渲染「思考」按钮，所以它必须跟着引擎真的报没报
-      // `thought_level` 走。写死 true 会让 claude / opencode 这类压根没有强度
-      // 档位的引擎多出一个按了没反应、或者按了会报错的按钮。
-      supportsReasoning,
-    });
-    groups.set(key, provider);
-  }
-  const current = option.choices.find((choice) => choice.value === option.current);
-  return {
-    providers: [...groups.values()],
-    providerId: current?.group ?? engineName,
-  };
+type ControlProps = {
+  disabled: boolean;
+  onOptionChange: (id: string, value: string) => void;
+};
+
+export function ModePicker({ mode, disabled, onOptionChange }: ControlProps & { mode: Option }) {
+  return <Select
+    options={optionChoices(mode)}
+    value={mode.current}
+    onChange={(value) => onOptionChange(mode.id, value)}
+    size="sm"
+    disabled={disabled}
+    aria-label="交互模式"
+    placeholder="交互模式"
+    className="w-auto max-w-40 rounded-full border-transparent bg-secondary shadow-none"
+  />;
 }
 
-/**
- * 会话控件：模型 + 思考强度 +（有的话）交互模式。
- *
- * 三项都来自智能体在 `session/new` 里回的 `configOptions`，所以只在会话连上后才出现；
- * 回写时一律用智能体给的 option id 和 value id，不猜名字。
- */
-export function SessionControls({
-  session,
-  engineName,
-  disabled,
-  onOptionChange,
-}: {
-  session: Session;
-  engineName: string;
-  disabled: boolean;
-  onOptionChange: (optionId: string, value: string) => void;
+export function ModelPicker({ engineId, model, effort, effortHint, disabled, onOptionChange }: ControlProps & {
+  engineId: string;
+  model?: Option;
+  effort?: Option;
+  effortHint?: string;
 }) {
-  const model = session.options.find((option) => option.kind === "model");
-  // 后端把 ACP 的 `thought_level` 归成 `effort`（见 lib.rs 的 option_kind），
-  // 这里必须跟着改，否则思考强度选择器永远找不到选项。
-  const effort = session.options.find((option) => option.kind === "effort");
-  const mode = session.options.find((option) => option.kind === "mode");
-  if (!model && !effort && !mode) return null;
+  const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
+  if (!model && !effort) return null;
+  const submenuSpacing = {
+    sideOffset: 4,
+    collisionPadding: 12,
+    sticky: "always",
+  } as const;
 
-  const effortOptions = effort?.choices.map((choice) => ({ value: choice.value, label: choice.label })) ?? [];
-  const groups = model ? modelProviders(model, engineName, effortOptions.length > 0) : null;
-
+  function submenuState(id: string) {
+    return {
+      open: openSubmenu === id,
+      onOpenChange: (open: boolean) => {
+        setOpenSubmenu((current) => open ? id : current === id ? null : current);
+      },
+    };
+  }
   return (
-    <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-      {mode ? (
-        <Select
-          options={mode.choices.map((choice) => ({
-            label: choice.label,
-            value: choice.value,
-            description: choice.description ?? undefined,
-          }))}
-          value={mode.current}
-          onChange={(value) => onOptionChange(mode.id, value)}
-          size="sm"
-          disabled={disabled}
-          aria-label={mode.name}
-          placeholder={mode.name}
-          className="w-auto max-w-40 shrink-0 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
-        />
-      ) : null}
-      {groups ? (
-        <ModelProviderPicker
-          providers={groups.providers}
-          selectedProviderId={groups.providerId}
-          selectedModelId={model?.current ?? ""}
-          reasoningLevel={(effort?.current ?? "medium") as ReasoningLevel}
-          reasoningOptions={effortOptions.length > 0 ? effortOptions : undefined}
-          onSelect={(_providerId, modelId) => model && onOptionChange(model.id, modelId)}
-          onReasoningLevelChange={effort ? (level) => onOptionChange(effort.id, level) : undefined}
-          disabled={disabled}
-        />
-      ) : effort ? (
-        <Select
-          options={effortOptions}
-          value={effort.current}
-          onChange={(value) => onOptionChange(effort.id, value)}
-          size="sm"
-          disabled={disabled}
-          aria-label={effort.name}
-          placeholder={effort.name}
-          className="w-auto max-w-40 shrink-0 rounded-full border-transparent bg-secondary text-secondary-foreground shadow-none"
-        />
-      ) : null}
-    </div>
+    <DropdownMenu onOpenChange={(open) => { if (!open) setOpenSubmenu(null); }}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="secondary" size="sm" disabled={disabled} aria-label="模型与思考强度"
+          icon={<AgentIcon id={engineId} />} className="max-w-44 rounded-full">
+          <span className="truncate">{modelLabel(model) ?? (model ? "选择模型" : "思考强度")}</span>
+          <AppIcon name="chevron-down" size={12} aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="top" sideOffset={6} collisionPadding={12} className="min-w-36">
+        {[model, effort].map((option) => option && option.choices.length > 0 ? (
+          <DropdownMenuSub key={option.id} {...submenuState(option.id)}>
+            <DropdownMenuSubTrigger>{option.kind === "model" ? "模型" : "思考强度"}</DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent {...submenuSpacing}
+                className="conversation-model-submenu max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] min-w-40 overflow-y-auto">
+                <DropdownMenuRadioGroup value={option.current} onValueChange={(value) => onOptionChange(option.id, value)}>
+                  {optionChoices(option, engineId).map((choice) => (
+                    <DropdownMenuRadioItem key={choice.value} value={choice.value}>
+                      {choice.leading}
+                      {choice.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+        ) : null)}
+        {!effort && effortHint && (
+          <DropdownMenuSub {...submenuState("effort-unavailable")}>
+            <DropdownMenuSubTrigger>思考强度</DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent {...submenuSpacing} className="conversation-model-submenu">
+                <DropdownMenuItem disabled>{effortHint}</DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

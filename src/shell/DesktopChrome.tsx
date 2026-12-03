@@ -88,17 +88,14 @@ export function DesktopMenu({ surface, onNavigate, onNew, preview, onPreviewChan
   );
 }
 
-export function DesktopNavigation({ surface, onNavigate, beamEnabled, onBeamChange }: NavigationProps & {
-  beamEnabled: boolean;
-  onBeamChange: (enabled: boolean) => void;
-}) {
+export function DesktopNavigation({ surface, onNavigate }: NavigationProps) {
   const [accountOpen, setAccountOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const avatarButton = useRef<HTMLButtonElement>(null);
 
   return (
     <nav className="desktop-navigation" aria-label="主导航">
-      {(Object.keys(destinations) as Surface[]).map((id) => (
+      {(["home"] as const).map((id) => (
         <Button
           key={id}
           variant="ghost"
@@ -155,8 +152,6 @@ export function DesktopNavigation({ surface, onNavigate, beamEnabled, onBeamChan
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         onRestoreFocus={() => avatarButton.current?.focus()}
-        beamEnabled={beamEnabled}
-        onBeamChange={onBeamChange}
       />
     </nav>
   );

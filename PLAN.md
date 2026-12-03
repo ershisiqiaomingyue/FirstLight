@@ -243,3 +243,20 @@
 9. **不改已有内容 + 打好 tag + 如实记录** — `git status` 干净；tag 有 `baseline-2026-12-03`（动手前的基线）、`nightly-2026-12-03`、`nightly-2026-12-03b`、`handoff-2026-12-03-morning`。九条里只有「Windows 收孤儿」是已知未完成：npm 装的 CLI 是 `*.cmd → cmd.exe → node.exe` 两层，`ChildGuard` 在 Windows 只 kill 直接子进程，要走 `taskkill /T /F` 得先拿到 pid，而 SDK 不露——三条路（自建 stdio transport / JobObject / fork SDK）已写进上面「补记」，早上第一件做它。另外两条待办（`usage.rs` 只认 Claude transcript、应用探测根目录只覆盖 Windows）记在「早上待办」。
 
 **这一轮（对账前后）实际跑过的检查**：`cargo test --manifest-path crates\Cargo.toml` → 33 + 6 + 9 passed；`cargo check --manifest-path src-tauri\Cargo.toml` → Finished；`npx tsc --noEmit` → 退出码 0；`npm test` → 8 pass。真窗口（`npm run dev:desktop -- --config tmp/probe/tauri.cdp.json`，CDP 9222）：Debug 按钮空文本 32×32、六个入口里五个真跑并留下回显、设置 → 智能体 10 行全给路径与动作。
+- 新增 docs/plugin-system-requirements-20261203.md，rg 核实固定挂载位、分工、接口、首批插件与验收章节。
+- Agent / Bot 总需求链接完整插件设计，保留原有 MCP 接入范围，rg 核实通过。
+- 对话页需求链接右侧插件挂载规则。PowerShell 校验双向文档链接 4/4、复用源码位置 8/8。当前交付为需求文档。
+- 新增 `storage.rs`，集中定义 `.fl/dev` 和 `.fl/release`；`rustfmt` 与 `rg` 通过。
+- 更新 Tauri 启动、WebView、ACP 工作区和 npm 缓存路径；`rg` 核对调用点通过。
+- `tauri.conf.json` 关闭主窗口自动创建；PowerShell 解析配置并确认 `create=false`。
+- 新增 `docs/local-storage.md`，核对本地文件与 Orca 参考入口，4/4 存在。
+- `Cargo.toml` 增加 `custom-protocol` 转发；Tauri 单元测试 6/6 通过，`cargo check --features custom-protocol --locked` 通过。
+- 插件需求引用各通道的 `plugins/` 与 `artifacts/`，PowerShell 核对文档链接通过。
+- 存储隔离回归：Tauri 6/6、Rust workspace 48/48、前端 8/8；工作区运行中的 WebView2 已使用 `%USERPROFILE%\.fl\dev\webview`。打包协议模式编译检查通过；命令执行策略拦截了独立启动测试，双开未做真机验收。
+- `AGENTS.md` 记录 CUA 后台定位窗口、截图、批量操作和验收。Cua Driver 0.73.0 已列出本机 FirstLight 窗口并读取最小化窗口的无障碍状态，PowerShell 示例语法和 `git diff --check` 通过。此轮执行了只读验收。
+- 对话区与设置页调整。固定默认工作区、项目移出与对话删除分开，现有对话用中文模式与模型二级菜单，新建对话显示品牌图标，设置恢复外观与智能体导航。npm run build、cargo check --locked、git diff --check 通过。WebView2 检查默认工作区、弹窗、设置导航及已有会话控件共 14 项，已有会话通过临时快照验证，未发送模型请求。
+- 修正运行状态和档位接入。侧栏左侧使用 Thinking Orb，正文用 20px Orb，取消后清空停止文案。提交区分连接、准备、发送和响应，首段进度 90 秒未到时退出等待。对照 Orca，Claude 用 SDK applyFlagSettings，Codex 用 App Server 的 turn/start effort。内置档案迁到基于这两条原生能力的后继 ACP 包，隔离探针验证两家会话内切到 low 并回读成功。FirstLight 真机读到两家真实档位，Claude 用 low 发一条短消息，经过等待、思考并成功回复 OK。WebView2 验证侧栏 Orb、正文 20px、取消文案三个状态。npm test 8/8，Rust workspace 48/48，前端构建、Tauri cargo check 和 git diff --check 通过。未实跑 90 秒故障路径。
+- 模型按钮、模型子菜单与新建对话的模型列表复用智能体品牌图标。npm run build、git diff --check 通过，WebView2 确认 Claude 模型按钮与侧栏使用同一图标。
+- 上移模型和思考强度菜单，给项目的「移出侧栏」补文件夹移出图标。npm run build 和 git diff --check 通过。真实 WebView2 用临时会话确认两个二级菜单完整位于输入框上方，项目右键菜单两项图标齐全、文字左边缘对齐。
+- 对话行固定预留 20px 运行状态位。npm run build 和 git diff --check 通过，WebView2 验证空闲、运行和停止时标题与智能体信息坐标一致。
+- 上下文用量由 ACP 结构化字段传入输入框左侧圆环，保留错误提示通道。模型菜单贴近按钮，两个子菜单共享展开状态并去掉切换动画。npm run build、cargo check --locked、git diff --check 通过。WebView2 在临时会话验收约 5px 菜单间距、连续 8 次悬停切换仅有一个展开菜单、圆环正确读取 25167/1000000。

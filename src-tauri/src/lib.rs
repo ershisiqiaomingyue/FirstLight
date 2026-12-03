@@ -6,29 +6,38 @@
 //! 的翻译，不再自己记一份引擎清单。
 
 mod agent;
+mod session_store;
+mod storage;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acp_core::{AcpSessionEvent, PermissionPolicy, StopReasonKind};
 use agent::{AgentBackend, Opened};
 use agent_catalog::{AgentPresence, InstallMethod, Integration, OptionKind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use session_store::SessionStore;
+use storage::StoragePaths;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::broadcast;
 
 /// 事件泵最长等多久没动静就收工（引擎可能挂着不动，别让任务永久占着）。
 const PUMP_IDLE: Duration = Duration::from_secs(1800);
+const FIRST_PROGRESS: Duration = Duration::from_secs(90);
+const SESSION_SETUP: Duration = Duration::from_secs(60);
+const ENGINE_START: Duration = Duration::from_secs(210);
 
+#[derive(Clone, Deserialize, Serialize)]
 struct Message {
     id: String,
     kind: String,
     text: String,
 }
 
+#[derive(Clone)]
 struct Permission {
     id: String,
     tool: String,
@@ -38,6 +47,7 @@ struct Permission {
     options: Vec<Value>,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 struct Session {
     id: String,
     title: String,
@@ -46,20 +56,33 @@ struct Session {
     draft: String,
     messages: Vec<Message>,
     phase: String,
+    #[serde(skip)]
     orb: String,
+    #[serde(skip)]
     phase_label: String,
+    #[serde(skip)]
     turn_id: Option<String>,
     started_at: Option<u64>,
+    #[serde(skip)]
     permission: Option<Permission>,
     notice: Option<String>,
+    context_usage: Option<ContextUsage>,
     /// 这条会话能调的模型 / 思考强度 / 模式（来自 ACP `configOptions`）。
     options: Vec<OptionDto>,
+    #[serde(default)]
+    acp_session_id: Option<String>,
+    #[serde(skip)]
     connected: bool,
     /// 正在追加的正文与思考块，避免每个增量都新建一条消息。
+    #[serde(skip)]
     stream_id: Option<String>,
+    #[serde(skip)]
     thought_id: Option<String>,
     /// ACP `toolCallId` → 工具消息 id。
+    #[serde(skip)]
     tools: HashMap<String, String>,
+    #[serde(skip)]
+    last_checkpoint: Option<Instant>,
 }
 
 impl Session {
@@ -78,11 +101,14 @@ impl Session {
             started_at: None,
             permission: None,
             notice: None,
+            context_usage: None,
             options: Vec::new(),
+            acp_session_id: None,
             connected: false,
             stream_id: None,
             thought_id: None,
             tools: HashMap::new(),
+            last_checkpoint: None,
         }
     }
 
@@ -143,19 +169,13 @@ struct Model {
 
 struct Store {
     model: Mutex<Model>,
+    journal: Mutex<SessionStore>,
     /// 本机探测结果。设置页和引擎选择器都读它，起进程太慢所以缓存在内存里，
     /// 只有用户点刷新或装完才重新跑。
     presences: Mutex<Vec<AgentPresence>>,
 }
 
 impl Model {
-    fn fresh() -> Self {
-        Self {
-            requests: HashMap::new(),
-            sessions: Vec::new(),
-        }
-    }
-
     fn snapshot(&self, presences: &[AgentPresence]) -> Snapshot {
         Snapshot {
             engines: engines(presences),
@@ -190,6 +210,7 @@ impl Model {
                         detail: permission.detail.clone(),
                     }),
                     notice: session.notice.clone(),
+                    context_usage: session.context_usage,
                     connected: session.connected,
                     options: session.options.clone(),
                 })
@@ -199,6 +220,21 @@ impl Model {
 }
 
 impl Store {
+    fn persist(&self, session: &mut Session) -> Result<(), String> {
+        self.journal.lock().expect("journal").save(session)?;
+        session.last_checkpoint = Some(Instant::now());
+        Ok(())
+    }
+
+    fn checkpoint(&self, session: &mut Session, force: bool) {
+        if force || session.last_checkpoint.is_none_or(|time| time.elapsed() >= Duration::from_millis(500)) {
+            if let Err(error) = self.persist(session) {
+                eprintln!("{error}");
+                session.notice = Some(error);
+            }
+        }
+    }
+
     /// 快照的锁序固定为「先 presences 再 model」，别反过来，否则会和
     /// `install_agent` 撞锁。
     fn snapshot(&self) -> Snapshot {
@@ -207,7 +243,7 @@ impl Store {
     }
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ChoiceDto {
     value: String,
@@ -216,7 +252,7 @@ struct ChoiceDto {
     description: Option<String>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct OptionDto {
     id: String,
@@ -277,8 +313,15 @@ struct SessionDto {
     started_at: Option<u64>,
     permission: Option<PermissionDto>,
     notice: Option<String>,
+    context_usage: Option<ContextUsage>,
     connected: bool,
     options: Vec<OptionDto>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+struct ContextUsage {
+    used: u64,
+    capacity: Option<u64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -451,14 +494,12 @@ fn now_ms() -> u64 {
 /// 会话的工作区要变成引擎能用的 cwd。
 ///
 /// ACP 要求绝对路径（`cwd must be an absolute path`），而新会话默认没选工作区，
-/// 空值会直接被引擎拒绝。空值落到用户主目录，相对路径补成绝对路径，并确认目录
+/// 空值会直接被引擎拒绝。空值落到当前通道的默认工作区，相对路径补成绝对路径，并确认目录
 /// 真的存在 —— 否则错误会以「RPC 调用失败」的形式冒出来，看不出是路径的问题。
-fn resolve_workspace(app: &AppHandle, workspace: &str) -> Result<PathBuf, String> {
+fn resolve_workspace(paths: &StoragePaths, workspace: &str) -> Result<PathBuf, String> {
     let trimmed = workspace.trim();
     let base = if trimmed.is_empty() {
-        app.path()
-            .home_dir()
-            .map_err(|error| format!("拿不到用户主目录：{error}"))?
+        paths.default_workspace()
     } else {
         PathBuf::from(trimmed)
     };
@@ -591,47 +632,45 @@ fn stop_text(stop: &StopReasonKind) -> String {
         StopReasonKind::EndTurn => "已完成".into(),
         StopReasonKind::MaxTokens => "输出达到上限".into(),
         StopReasonKind::Refusal => "引擎拒绝了这次请求".into(),
-        StopReasonKind::Cancelled => "已停止".into(),
+        StopReasonKind::Cancelled => String::new(),
         StopReasonKind::MaxTurnRequests => "达到最大回合数".into(),
         StopReasonKind::Unknown(other) => format!("结束原因：{other}"),
-    }
-}
-
-fn usage_key(key: &str) -> &str {
-    match key {
-        "inputTokens" | "input_tokens" => "输入",
-        "outputTokens" | "output_tokens" => "输出",
-        "totalTokens" | "total_tokens" => "合计",
-        "cachedTokens" | "cached_tokens" => "缓存",
-        "costUsd" | "costUSD" | "totalCostUsd" => "花费",
-        other => other,
-    }
-}
-
-fn usage_line(usage: &Value) -> String {
-    let Some(map) = usage.as_object() else {
-        return "用量已更新".into();
-    };
-    let mut parts = Vec::new();
-    for (key, value) in map {
-        let shown = match value {
-            Value::Number(number) => number.to_string(),
-            Value::String(text) => text.clone(),
-            Value::Bool(flag) => flag.to_string(),
-            _ => continue,
-        };
-        parts.push(format!("{} {shown}", usage_key(key)));
-    }
-    if parts.is_empty() {
-        "用量已更新".into()
-    } else {
-        format!("用量：{}", parts.join(" · "))
     }
 }
 
 #[tauri::command]
 fn snapshot(store: State<Store>) -> Snapshot {
     store.snapshot()
+}
+
+#[tauri::command]
+fn default_workspace(paths: State<StoragePaths>) -> String {
+    paths.default_workspace().to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+async fn delete_conversation(
+    app: AppHandle,
+    store: State<'_, Store>,
+    backend: State<'_, AgentBackend>,
+    conversation_id: String,
+) -> Result<Snapshot, String> {
+    let engine_id = {
+        let mut model = store.model.lock().expect("model");
+        let session = session_mut(&mut model, &conversation_id)?;
+        if busy(&session.phase) {
+            return Err("请先停止当前回复，再删除对话。".into());
+        }
+        let engine_id = session.engine_id.clone();
+        store.journal.lock().expect("journal").delete(&conversation_id)?;
+        model.sessions.retain(|item| item.id != conversation_id);
+        model.requests.retain(|_, (id, _)| id != &conversation_id);
+        engine_id
+    };
+    backend.close(&engine_id, &conversation_id).await;
+    let snapshot = store.snapshot();
+    let _ = app.emit("conversation://snapshot", &snapshot);
+    Ok(snapshot)
 }
 
 /// 重新探测本机装了哪些智能体（设置页的「刷新」）。
@@ -648,7 +687,11 @@ fn refresh_agents(store: State<Store>) -> Snapshot {
 /// 用户自己装，不伪造「装好了」。npm 是阻塞进程，扔到阻塞线程池等它，别占住
 /// 异步运行时里干活的那个线程 —— 装一次要几十秒，占着会让别的事件停摆。
 #[tauri::command]
-async fn install_agent(store: State<'_, Store>, engine_id: String) -> Result<Snapshot, String> {
+async fn install_agent(
+    store: State<'_, Store>,
+    paths: State<'_, StoragePaths>,
+    engine_id: String,
+) -> Result<Snapshot, String> {
     let entry = agent_catalog::find(&engine_id).ok_or_else(|| "未知引擎".to_string())?;
     let packages = entry.install.packages();
     if packages.is_empty() {
@@ -661,8 +704,18 @@ async fn install_agent(store: State<'_, Store>, engine_id: String) -> Result<Sna
     let program = if cfg!(windows) { "npm.cmd" } else { "npm" };
     let mut args: Vec<String> = vec!["install".into(), "-g".into()];
     args.extend(packages.iter().map(|package| package.to_string()));
+    let npm_cache = paths.npm_cache();
+    let tmp = paths.tmp();
+    let cwd = paths.probe_workspace();
     let output = tauri::async_runtime::spawn_blocking(move || {
-        std::process::Command::new(program).args(&args).output()
+        std::process::Command::new(program)
+            .args(&args)
+            .env("npm_config_cache", npm_cache)
+            .env("TEMP", &tmp)
+            .env("TMP", &tmp)
+            .env("TMPDIR", &tmp)
+            .current_dir(cwd)
+            .output()
     })
     .await
     .map_err(|error| format!("安装任务没能跑起来：{error}"))?
@@ -717,6 +770,7 @@ struct HandshakeDto {
 async fn debug_handshake(
     store: State<'_, Store>,
     backend: State<'_, AgentBackend>,
+    paths: State<'_, StoragePaths>,
     engine_id: String,
 ) -> Result<HandshakeDto, String> {
     let entry = agent_catalog::find(&engine_id).ok_or_else(|| "未知引擎".to_string())?;
@@ -751,7 +805,7 @@ async fn debug_handshake(
         });
     }
     let key = format!("debug-{}", now_ms());
-    let cwd = std::env::temp_dir();
+    let cwd = paths.probe_workspace();
     match backend
         .open(&engine_id, &key, &cwd, PermissionPolicy::DenyAll)
         .await
@@ -787,6 +841,31 @@ async fn debug_handshake(
     }
 }
 
+/// 新建会话前先问清「用哪个模型、多大思考强度」，可这些档位只有会话建好之后才由引擎报出来。
+///
+/// 这里开一个用完就关的临时会话，把 `configOptions` 读成人话返回：不发 prompt、不留对话。
+/// 弹窗打开时调一次，按引擎缓存，所以一个引擎只会为此多起一轮 session/new。
+#[tauri::command]
+async fn engine_options(
+    backend: State<'_, AgentBackend>,
+    paths: State<'_, StoragePaths>,
+    engine_id: String,
+) -> Result<Vec<OptionDto>, String> {
+    let key = format!("options-{}", now_ms());
+    let cwd = paths.probe_workspace();
+    match backend
+        .open(&engine_id, &key, &cwd, PermissionPolicy::DenyAll)
+        .await
+    {
+        Ok(opened) => {
+            let options = options_dto(&opened.view.config_options);
+            backend.close(&engine_id, &key).await;
+            Ok(options)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SubmitInput {
@@ -807,6 +886,7 @@ async fn submit_turn(
     app: AppHandle,
     store: State<'_, Store>,
     backend: State<'_, AgentBackend>,
+    paths: State<'_, StoragePaths>,
     input: SubmitInput,
 ) -> Result<Snapshot, String> {
     let text = input.text.trim().to_string();
@@ -814,37 +894,33 @@ async fn submit_turn(
         return Err("输入为空".into());
     }
     let presences = store.presences.lock().expect("presences").clone();
-    let (conversation_id, engine_id, workspace) = {
+    let (conversation_id, engine_id, workspace, turn_id, resume_id) = {
         let mut model = store.model.lock().expect("model");
         if model.requests.contains_key(&input.request_id) {
             drop(model);
             return Ok(store.snapshot());
         }
-        let conversation_id = match &input.conversation_id {
+        let mut session = match &input.conversation_id {
             Some(id) => {
                 let session = session_mut(&mut model, id)?;
                 if busy(&session.phase) {
                     return Err("这一会话还在运行".into());
                 }
-                id.clone()
+                session.clone()
             }
             None => {
-                // 没选目录就落到主目录：系统目录选择框不该在点发送之后才弹出来，
+                // 没选目录就使用默认工作区：系统目录选择框不在发送时弹出，
                 // 取消一次还会把刚写的消息闷掉。会话里直接记真实路径，标题下面看得见。
-                let workspace = resolve_workspace(&app, input.workspace.as_deref().unwrap_or(""))?;
+                let workspace =
+                    resolve_workspace(&paths, input.workspace.as_deref().unwrap_or(""))?;
                 let engine_id = input.engine_id.clone().unwrap_or_default();
                 chat_engine(&presences, &engine_id)?;
-                let id = format!("c{}", now_ms());
-                model.sessions.insert(
-                    0,
-                    Session::new(id.clone(), workspace.display().to_string(), engine_id),
-                );
-                id
+                let id = format!("c{}-{}", now_ms(), input.request_id);
+                Session::new(id, workspace.display().to_string(), engine_id)
             }
         };
         let turn_id = format!("t{}-{}", now_ms(), model.requests.len() + 1);
-        let (engine_id, workspace) = {
-            let session = session_mut(&mut model, &conversation_id)?;
+        let (conversation_id, engine_id, workspace, resume_id) = {
             chat_engine(&presences, &session.engine_id)?;
             if session.title == "新会话" {
                 session.title = title_from(&text);
@@ -857,48 +933,76 @@ async fn submit_turn(
             session.tools.clear();
             session.phase = "starting".into();
             session.orb = "connecting".into();
-            session.phase_label = "正在连接".into();
+            session.phase_label = "正在连接引擎".into();
             session.turn_id = Some(turn_id.clone());
             session.started_at = Some(now_ms());
             session.push_message("user", text.clone());
-            (session.engine_id.clone(), session.workspace.clone())
+            let resume_id = if session.connected { None } else { session.acp_session_id.clone() };
+            (session.id.clone(), session.engine_id.clone(), session.workspace.clone(), resume_id)
         };
+        // 确认用户消息已保存，再向引擎发送。
+        if let Some(existing) = &input.conversation_id {
+            store.persist(&mut session)?;
+            *session_mut(&mut model, existing)? = session;
+        } else {
+            store.journal.lock().expect("journal").insert(&session)?;
+            session.last_checkpoint = Some(Instant::now());
+            model.sessions.insert(0, session);
+        }
         model.requests.insert(
             input.request_id.clone(),
-            (conversation_id.clone(), turn_id),
+            (conversation_id.clone(), turn_id.clone()),
         );
         let snapshot = model.snapshot(&presences);
         drop(model);
         let _ = app.emit("conversation://snapshot", snapshot);
-        (conversation_id, engine_id, workspace)
+        (conversation_id, engine_id, workspace, turn_id, resume_id)
     };
 
     // 会话里的工作区是上一轮存下的字符串，这一轮发之前重新确认一次：目录可能在这期间
     // 被删掉或被换掉，早一步拦住能给出「工作区不存在」，而不是让引擎抛 RPC 错误。
-    let cwd = match resolve_workspace(&app, &workspace) {
+    let cwd = match resolve_workspace(&paths, &workspace) {
         Ok(path) => path,
         Err(error) => return Err(fail_turn(&app, &conversation_id, error)),
     };
-    let opened = match backend
-        .open(&engine_id, &conversation_id, &cwd, PermissionPolicy::Ask)
+    let opened = match tokio::time::timeout(ENGINE_START, async {
+        match resume_id.as_deref() {
+            Some(id) => backend.resume(&engine_id, &conversation_id, id, &cwd).await,
+            None => backend.open(&engine_id, &conversation_id, &cwd, PermissionPolicy::Ask).await,
+        }
+    })
         .await
     {
-        Ok(opened) => opened,
-        Err(error) => return Err(fail_turn(&app, &conversation_id, error.to_string())),
+        Ok(Ok(opened)) => opened,
+        Ok(Err(error)) => {
+            let message = if resume_id.is_some() {
+                format!("无法恢复引擎会话：{error}")
+            } else {
+                error.to_string()
+            };
+            return Err(fail_turn(&app, &conversation_id, message));
+        }
+        Err(_) => {
+            backend.close(&engine_id, &conversation_id).await;
+            return Err(fail_turn(&app, &conversation_id, "连接引擎或建立会话超时，请重试。".into()));
+        }
     };
     apply_opened(&app, &conversation_id, &opened);
-    spawn_pump(app.clone(), conversation_id.clone(), opened.events);
     if let Some(prefs) = &input.option_prefs {
         if !prefs.is_empty() {
             let mut latest = None;
             for (option_id, value) in crate::agent::ordered_prefs(&opened.view.config_options, prefs) {
-                match backend
-                    .set_option(&engine_id, &conversation_id, &option_id, &value)
+                match tokio::time::timeout(SESSION_SETUP, backend
+                    .set_option(&engine_id, &conversation_id, &option_id, &value))
                     .await
                 {
-                    Ok(options) => latest = Some(options),
+                    Ok(Ok(options)) => latest = Some(options),
                     // 引擎不认这个值不算致命：保持它自己的默认档，先把这轮消息发出去。
-                    Err(error) => eprintln!("套用 {option_id} = {value} 没成功：{error}"),
+                    Ok(Err(error)) => eprintln!("套用 {option_id} = {value} 没成功：{error}"),
+                    Err(_) => {
+                        backend.close(&engine_id, &conversation_id).await;
+                        return Err(fail_turn(&app, &conversation_id, "同步模型或交互模式超时，请重试。".into()));
+                    }
                 }
             }
             if let Some(options) = latest {
@@ -906,12 +1010,15 @@ async fn submit_turn(
             }
         }
     }
+    set_turn_stage(&app, &conversation_id, "正在提交消息");
     if let Err(error) = backend
         .prompt(&engine_id, &conversation_id, text)
         .await
     {
         return Err(fail_turn(&app, &conversation_id, error.to_string()));
     }
+    set_turn_stage(&app, &conversation_id, "已发送，等待引擎响应");
+    spawn_pump(app.clone(), conversation_id.clone(), engine_id, turn_id, opened.events);
     Ok(store.snapshot())
 }
 
@@ -925,14 +1032,24 @@ fn apply_opened(app: &AppHandle, conversation_id: &str, opened: &Opened) {
         .find(|session| session.id == conversation_id)
     {
         session.connected = true;
+        session.acp_session_id = Some(opened.view.acp_session_id.clone());
         session.options = options_dto(&opened.view.config_options);
         session.phase = "starting".into();
         session.orb = "breathing".into();
-        session.phase_label = "已连上，等首字".into();
+        session.phase_label = "正在准备模型和交互模式".into();
+        store.checkpoint(session, true);
     }
     let snapshot = model.snapshot(&presences);
     drop(model);
     let _ = app.emit("conversation://snapshot", snapshot);
+}
+
+fn set_turn_stage(app: &AppHandle, conversation_id: &str, label: &str) {
+    let store = app.state::<Store>();
+    if let Ok(session) = session_mut(&mut store.model.lock().expect("model"), conversation_id) {
+        session.phase_label = label.into();
+    }
+    let _ = app.emit("conversation://snapshot", store.snapshot());
 }
 
 /// 把换档后引擎回带的选项刷进会话，并广播新快照。
@@ -946,6 +1063,7 @@ fn set_session_options(app: &AppHandle, conversation_id: &str, options: &[serde_
         .find(|session| session.id == conversation_id)
     {
         session.options = options_dto(options);
+        store.checkpoint(session, true);
     }
     let snapshot = model.snapshot(&presences);
     drop(model);
@@ -962,11 +1080,13 @@ fn fail_turn(app: &AppHandle, conversation_id: &str, message: String) -> String 
         .find(|session| session.id == conversation_id)
     {
         session.phase = "failed".into();
+        session.connected = false;
         session.orb = "breathing".into();
         session.phase_label = String::new();
         session.turn_id = None;
         session.permission = None;
         session.notice = Some(message.clone());
+        store.checkpoint(session, true);
     }
     let snapshot = model.snapshot(&presences);
     drop(model);
@@ -977,16 +1097,41 @@ fn fail_turn(app: &AppHandle, conversation_id: &str, message: String) -> String 
 fn spawn_pump(
     app: AppHandle,
     conversation_id: String,
+    engine_id: String,
+    turn_id: String,
     mut events: broadcast::Receiver<AcpSessionEvent>,
 ) {
     tauri::async_runtime::spawn(async move {
+        let first_deadline = tokio::time::Instant::now() + FIRST_PROGRESS;
+        let mut waiting_for_progress = true;
         loop {
-            let terminal = match tokio::time::timeout(PUMP_IDLE, events.recv()).await {
-                Ok(Ok(event)) => apply_event(&app, &conversation_id, event),
+            let deadline = if waiting_for_progress { first_deadline } else { tokio::time::Instant::now() + PUMP_IDLE };
+            let terminal = match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Ok(event)) => {
+                    waiting_for_progress &= !matches!(&event, AcpSessionEvent::Agent(_) | AcpSessionEvent::PermissionAsked { .. });
+                    apply_event(&app, &conversation_id, &turn_id, event)
+                }
                 // 落后了只丢几条增量，不该把整轮对话掐掉。
                 Ok(Err(broadcast::error::RecvError::Lagged(_))) => false,
-                Ok(Err(broadcast::error::RecvError::Closed)) => break,
-                Err(_) => break,
+                failure => {
+                    let active = {
+                        let store = app.state::<Store>();
+                        let model = store.model.lock().expect("model");
+                        model.sessions.iter().any(|session| session.id == conversation_id && session.turn_id.as_deref() == Some(&turn_id))
+                    };
+                    if active {
+                        let backend = app.state::<AgentBackend>();
+                        let _ = backend.cancel(&engine_id, &conversation_id).await;
+                        backend.close(&engine_id, &conversation_id).await;
+                        let message = match failure {
+                            Err(_) if waiting_for_progress => "引擎在 90 秒内没有返回进度。重试会重新建立引擎会话。",
+                            Err(_) => "引擎长时间没有返回进度。重试会重新建立引擎会话。",
+                            _ => "引擎连接中断，请重试。",
+                        };
+                        fail_turn(&app, &conversation_id, message.into());
+                    }
+                    break;
+                }
             };
             if terminal {
                 break;
@@ -996,14 +1141,14 @@ fn spawn_pump(
 }
 
 /// 把一条 ACP 事件落到会话上。返回 `true` 表示这一轮结束了，泵可以收工。
-fn apply_event(app: &AppHandle, conversation_id: &str, event: AcpSessionEvent) -> bool {
+fn apply_event(app: &AppHandle, conversation_id: &str, turn_id: &str, event: AcpSessionEvent) -> bool {
     let store = app.state::<Store>();
     let presences = store.presences.lock().expect("presences").clone();
     let mut model = store.model.lock().expect("model");
     let Some(session) = model
         .sessions
         .iter_mut()
-        .find(|session| session.id == conversation_id)
+        .find(|session| session.id == conversation_id && session.turn_id.as_deref() == Some(turn_id))
     else {
         return true;
     };
@@ -1066,7 +1211,15 @@ fn apply_event(app: &AppHandle, conversation_id: &str, event: AcpSessionEvent) -
             true
         }
         AcpSessionEvent::Usage(usage) => {
-            session.notice = Some(usage_line(&usage));
+            // 转录提供回合末的估算。引擎上报的完整上下文读数优先。
+            if session.context_usage.is_none_or(|reading| reading.capacity.is_none()) {
+                if let Some(used) = usage.get("contextTokens").and_then(Value::as_u64).filter(|n| *n > 0) {
+                    session.context_usage = Some(ContextUsage {
+                        used,
+                        capacity: usage.get("contextWindow").and_then(Value::as_u64).filter(|n| *n > 0),
+                    });
+                }
+            }
             false
         }
         AcpSessionEvent::Closed { reason } => {
@@ -1080,6 +1233,7 @@ fn apply_event(app: &AppHandle, conversation_id: &str, event: AcpSessionEvent) -
             true
         }
     };
+    store.checkpoint(session, terminal);
     let snapshot = model.snapshot(&presences);
     drop(model);
     let _ = app.emit("conversation://snapshot", snapshot);
@@ -1101,7 +1255,7 @@ fn settle_turn(session: &mut Session, result: Result<StopReasonKind, String>) {
             } else {
                 "completed".into()
             };
-            session.notice = if stop == StopReasonKind::EndTurn {
+            session.notice = if matches!(stop, StopReasonKind::EndTurn | StopReasonKind::Cancelled) {
                 None
             } else {
                 Some(text)
@@ -1118,6 +1272,14 @@ fn apply_agent_event(session: &mut Session, value: &Value) {
     let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
     let text = value.get("text").and_then(Value::as_str).unwrap_or("");
     match kind {
+        "context_usage" => {
+            if let Some(used) = value.get("used").and_then(Value::as_u64) {
+                session.context_usage = Some(ContextUsage {
+                    used,
+                    capacity: value.get("capacity").and_then(Value::as_u64).filter(|n| *n > 0),
+                });
+            }
+        }
         "text_delta" => {
             session.push_text(Slot::Text, text);
             session.phase = "composing".into();
@@ -1309,10 +1471,8 @@ async fn set_session_option(
             .ok_or_else(|| "会话不存在".to_string())?;
         (session.engine_id.clone(), session.options.clone())
     };
-    let known = options.iter().any(|option| option.id == input.option_id);
-    if !known {
-        return Err("这个会话没有该项设置".into());
-    }
+    let option = options.iter().find(|option| option.id == input.option_id)
+        .ok_or_else(|| "这个会话没有该项设置".to_string())?;
     let refreshed = backend
         .set_option(
             &engine_id,
@@ -1342,6 +1502,12 @@ async fn set_session_option(
                 } else {
                     session.options = dto.clone();
                 }
+                if option.kind == "model" && session.options.iter().any(|updated|
+                    updated.id == option.id && updated.current != option.current
+                ) {
+                    session.context_usage = None;
+                }
+                store.checkpoint(session, true);
                 session.options.clone()
             }
             None => dto,
@@ -1365,7 +1531,11 @@ struct DraftInput {
 fn save_draft(store: State<Store>, input: DraftInput) -> Result<(), String> {
     let mut model = store.model.lock().expect("model");
     let session = session_mut(&mut model, &input.conversation_id)?;
-    session.draft = input.text;
+    let previous = std::mem::replace(&mut session.draft, input.text);
+    if let Err(error) = store.persist(session) {
+        session.draft = previous;
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -1373,26 +1543,36 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let store_path = app
-                .path()
-                .app_data_dir()
-                .map(|dir| dir.join("engines.json"))
-                .unwrap_or_else(|_| std::env::temp_dir().join("firstlight-engines.json"));
-            if let Some(parent) = store_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
+            let paths = StoragePaths::initialize(&app.path().home_dir()?, tauri::is_dev())?;
+            let journal = SessionStore::open(&paths.session_store()).map_err(std::io::Error::other)?;
+            let sessions = journal.load().map_err(std::io::Error::other)?;
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or("缺少 FirstLight 主窗口配置")?;
+            let window = tauri::WebviewWindowBuilder::from_config(app, config)?
+                .data_directory(paths.webview_profile());
             app.manage(Store {
-                model: Mutex::new(Model::fresh()),
+                model: Mutex::new(Model { requests: HashMap::new(), sessions }),
+                journal: Mutex::new(journal),
                 presences: Mutex::new(agent_catalog::probe_all()),
             });
-            app.manage(AgentBackend::new(store_path));
+            app.manage(AgentBackend::new(paths.engine_store()));
+            app.manage(paths);
+            window.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            default_workspace,
+            delete_conversation,
             refresh_agents,
             install_agent,
             debug_handshake,
+            engine_options,
             submit_turn,
             cancel_turn,
             answer_permission,
@@ -1405,6 +1585,13 @@ pub fn run() {
     // 引擎是 stdio 子进程（npm / dsh / gemini），退出时不收掉会在后台留孤儿。
     app.run(|handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
+            let store = handle.state::<Store>();
+            {
+                let mut model = store.model.lock().expect("model");
+                for session in model.sessions.iter_mut().filter(|session| session.turn_id.is_some()) {
+                    store.checkpoint(session, true);
+                }
+            }
             let backend = handle.state::<AgentBackend>();
             tauri::async_runtime::block_on(backend.shutdown());
         }

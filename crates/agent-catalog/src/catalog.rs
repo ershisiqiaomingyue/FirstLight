@@ -147,9 +147,9 @@ static CATALOG: [AgentEntry; 10] = [
         cli_required: &[],
         app_dirs: &["AnthropicClaude", "Claude"],
         install: InstallMethod::Npm {
-            packages: &["@anthropic-ai/claude-code", "@zed-industries/claude-code-acp"],
+            packages: &["@anthropic-ai/claude-code", "@agentclientprotocol/claude-agent-acp"],
         },
-        notes: "厂商 CLI 没有 ACP 入口，走 Zed 的适配器（它自己带 SDK 里的 CLI）。",
+        notes: "通过 Claude Agent SDK 的 ACP 适配器接入，支持会话内切换思考强度。",
     },
     AgentEntry {
         id: "codex",
@@ -163,9 +163,9 @@ static CATALOG: [AgentEntry; 10] = [
         cli_required: &[],
         app_dirs: &["Codex"],
         install: InstallMethod::Npm {
-            packages: &["@openai/codex", "@zed-industries/codex-acp"],
+            packages: &["@openai/codex", "@agentclientprotocol/codex-acp"],
         },
-        notes: "厂商 CLI 没有 ACP 入口，走 Zed 的适配器。",
+        notes: "通过基于 Codex App Server 的 ACP 适配器接入。",
     },
     AgentEntry {
         id: "dsh",

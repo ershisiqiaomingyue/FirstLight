@@ -106,10 +106,10 @@ pub fn map_session_update(session_id: &str, update: &SessionUpdate) -> Vec<Mappe
         }
         SessionUpdate::UsageUpdate(usage) => {
             vec![MappedEvent::Agent(json!({
-                "type": "status",
+                "type": "context_usage",
                 "session_id": session_id,
-                "status": "acp_usage",
-                "message": format!("上下文 {}/{} tokens", usage.used, usage.size),
+                "used": usage.used,
+                "capacity": usage.size,
             }))]
         }
         SessionUpdate::CurrentModeUpdate(mode) => {

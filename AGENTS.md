@@ -25,4 +25,38 @@
 | 需要专项审阅可读性、状态一致性或可访问性 | 使用 `impeccable`，围绕真实页面做设计审阅。日常小改按 design.md 验收。[上游](https://github.com/pbakaus/impeccable) |
 | 调整对话页现有光效、思考指示或状态动效 | 使用本机 `libraries-dev`，先读对应参考，按会话状态和系统减少动态效果设置接入 |
 
-每次选择能解决当前问题的技能，先读它的 `SKILL.md`。技能不可用时，按项目规范和现有工具完成设计。界面改动用当前可用的浏览器工具核对真实页面，重点验证改动涉及的交互状态、键盘操作和布局，并把结果记入 PLAN.md。
+每次选择能解决当前问题的技能，先读它的 `SKILL.md`。技能不可用时，按项目规范和现有工具完成设计。桌面界面改动按下文用 CUA 验收，纯网页改动用浏览器工具验收。重点验证改动涉及的交互状态、键盘操作和布局，并把结果记入 PLAN.md。
+
+## CUA 后台调试 Windows 窗口
+
+本机 FirstLight 桌面验收使用 `cua-driver`，在当前 Windows 登录会话中按窗口调试。先读本机 `cua-driver` 技能，遇到参数差异以 `cua-driver describe <工具名>` 的结果为准。
+
+1. 运行 `cua-driver status`，再用 `list_windows` 按 `FirstLight` 过滤。打开了开发版和安装版时，用 `Get-Process firstlight | Select-Object Id,Path` 核对目标进程路径，再从窗口列表取同一条记录的 `pid` 和 `window_id`。每次应用重启或窗口重建后重新枚举。
+2. 用 `get_window_state` 读取指定窗口。先按控件名查询，例如 `Debug`，画面验收时保存该窗口的截图。截图和元素都来自同一个窗口。窗口最小化时可先尝试只读无障碍树，截图缺失或读不到目标就如实记录。
+3. 从最新快照取 `element_token`，用 `run_steps` 发送已确定的操作。显式指定 `delivery_mode: "background"` 和 `foreground_fallback: false`。找不到可操作元素时，才用同一窗口的新截图取局部坐标。收到 `background_unavailable` 时，先尝试该窗口内的无障碍操作，切前台、恢复最小化窗口或使用全桌面输入需要用户授权。
+4. 用 `run_steps` 的 `observe` 或 `expect` 核对操作结果。例如打开 Debug 后应出现「对话导航内容」，检查设置卡片布局时记录操作前后的截图。需要继续操作时使用新返回的 token。结束时调用 `end_session`，并把目标窗口、验收项和结果记入 `PLAN.md`。
+
+PowerShell 示例先读取窗口列表，再把选中窗口的实际数值填到 `$targetPid` 和 `$windowId`。
+
+```powershell
+$session = 'firstlight-ui-check'
+@{ app = 'FirstLight'; session = $session } | ConvertTo-Json -Compress | cua-driver call list_windows
+
+$target = @{ pid = $targetPid; window_id = $windowId; session = $session }
+$snapshot = $target + @{ query = 'Debug'; max_elements = 80 }
+$snapshot | ConvertTo-Json -Compress | cua-driver call get_window_state --screenshot-out-file "$env:TEMP\firstlight-before.png"
+
+# 用上一步返回的 Debug 元素 token 填入 $elementToken。
+$batch = $target + @{
+  delivery_mode = 'background'
+  foreground_fallback = $false
+  steps = @(@{
+    tool = 'click'
+    args = @{ element_token = $elementToken }
+    expect = @{ text = '对话导航内容' }
+  })
+  observe = @{ include_screenshot = $true }
+}
+$batch | ConvertTo-Json -Depth 8 -Compress | cua-driver call run_steps --screenshot-out-file "$env:TEMP\firstlight-debug.png"
+@{ session = $session } | ConvertTo-Json -Compress | cua-driver call end_session
+```

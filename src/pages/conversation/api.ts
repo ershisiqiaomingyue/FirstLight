@@ -6,6 +6,14 @@ export function loadSnapshot(): Promise<Snapshot> {
   return invoke<Snapshot>("snapshot");
 }
 
+export function loadDefaultWorkspace(): Promise<string> {
+  return invoke<string>("default_workspace");
+}
+
+export function deleteConversation(conversationId: string): Promise<Snapshot> {
+  return invoke<Snapshot>("delete_conversation", { conversationId });
+}
+
 export function watchSnapshot(onSnapshot: (snapshot: Snapshot) => void): Promise<UnlistenFn> {
   return listen<Snapshot>("conversation://snapshot", (event) => {
     onSnapshot(event.payload);
@@ -63,4 +71,14 @@ export function setSessionOption(input: {
 /** Debug 浮窗用：把 connect → initialize → session/new 走一遍。 */
 export function debugHandshake(engineId: string): Promise<Handshake> {
   return invoke<Handshake>("debug_handshake", { engineId });
+}
+
+/**
+ * 新建会话弹窗用：先问引擎能选哪些模型 / 思考强度。
+ *
+ * 档位是引擎在 `session/new` 里报的，所以后端会开一个临时会话读完就关，不发 prompt。
+ * 返回 `model` / `effort` / `mode` 三类，顺序已排好，没有的类别不出现。
+ */
+export function engineOptions(engineId: string): Promise<Option[]> {
+  return invoke<Option[]>("engine_options", { engineId });
 }

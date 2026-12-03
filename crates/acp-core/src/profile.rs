@@ -126,24 +126,23 @@ pub fn builtin_presets() -> Vec<EnginePreset> {
             npx_package: None,
             verified: true,
         },
-        // Claude:官方 ACP 适配器(claude-code-acp),内部包 claude-code SDK。
-        // 入口 = 适配器,厂商 CLI 是 claude。
+        // 后继适配器通过 Claude Agent SDK 暴露会话内实时档位。
         EnginePreset {
-            profile: EngineProfile::new("claude-acp", "Claude", "claude-code-acp")
+            profile: EngineProfile::new("claude-acp", "Claude", "claude-agent-acp")
                 .as_builtin(),
-            program_candidates: &["claude-code-acp", "claude-code-acp.cmd"],
+            program_candidates: &["claude-agent-acp", "claude-agent-acp.cmd"],
             vendor_candidates: &["claude", "claude.cmd"],
-            install_hint: Some("npm i -g @zed-industries/claude-code-acp"),
-            npx_package: Some("@zed-industries/claude-code-acp"),
+            install_hint: Some("npm i -g @agentclientprotocol/claude-agent-acp"),
+            npx_package: Some("@agentclientprotocol/claude-agent-acp@0.114.0"),
             verified: true,
         },
-        // Codex:经 ACP 适配器接入(app-server 是私有协议,不走)。
+        // 后继 ACP 适配器封装 Codex App Server，并暴露每个模型的档位。
         EnginePreset {
             profile: EngineProfile::new("codex-acp", "Codex", "codex-acp").as_builtin(),
             program_candidates: &["codex-acp", "codex-acp.cmd"],
             vendor_candidates: &["codex", "codex.cmd"],
-            install_hint: Some("npm i -g @zed-industries/codex-acp"),
-            npx_package: Some("@zed-industries/codex-acp"),
+            install_hint: Some("npm i -g @agentclientprotocol/codex-acp"),
+            npx_package: Some("@agentclientprotocol/codex-acp@2.13.0"),
             verified: true,
         },
         // OpenCode:原生 ACP 支持,厂商 CLI 自己就是入口。
@@ -239,8 +238,7 @@ pub fn vendor_env(profile: &EngineProfile) -> Vec<(String, String)> {
 /// 交给 SDK 的输入队列),所以换档位只对「下一次建会话」生效:不必重启引擎
 /// 进程(那是启动时的快照,改了环境变量得等进程换代),也不用弹遮罩。
 ///
-/// 一直下发(不用 `None`)是有意的:子进程环境里可能还留着旧值,只有显式 `0`
-/// 才能把思考关掉。
+/// 只转发显式配置的旧版预算。新版适配器通过会话选项管理 effort。
 ///
 /// 实测提醒:档位最终由上游模型决定。对着网关上的推理模型(本次是
 /// `deepseek-v4-pro[1m]`)分别用 0 / 16000 / 不传建三个会话问同一个问题,
@@ -253,8 +251,7 @@ pub fn session_meta(profile: &EngineProfile) -> Option<serde_json::Value> {
     let tokens = profile
         .env
         .get("MAX_THINKING_TOKENS")
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .unwrap_or(0);
+        .and_then(|value| value.trim().parse::<u32>().ok())?;
     Some(serde_json::json!({
         "claudeCode": { "options": { "maxThinkingTokens": tokens } },
     }))
@@ -521,15 +518,29 @@ pub fn resolve_launch(profile: &EngineProfile) -> Result<(String, Vec<String>), 
 /// 只影响这一次启动,档案不动 —— 用户之后真装了全局包,自然回到本地入口。
 /// 找不到入口、没有 npm 包、或没有 npx 时返回 `None`(这时连接只能失败)。
 pub fn launch_fallback(profile: &EngineProfile) -> Option<EngineProfile> {
-    if resolve_program(&profile.program).is_ok() {
-        return None;
-    }
     let preset = builtin_presets()
         .into_iter()
         .find(|preset| preset.profile.id == profile.id)?;
     preset.npx_package?;
+    if let Ok(path) = resolve_program(&profile.program) {
+        // 老版和新版 Codex 适配器都叫 codex-acp。内置档案只复用后继包的入口。
+        let check_codex = profile.builtin && profile.id == "codex-acp"
+            && profile.program == preset.profile.program;
+        if !check_codex || is_current_codex_shim(&path) {
+            return None;
+        }
+    }
     let npx = resolve_program(NPX_PROGRAM).ok()?;
     Some(fallback_profile(profile, &preset, &npx))
+}
+
+fn is_current_codex_shim(path: &Path) -> bool {
+    const PACKAGE: &str = "@agentclientprotocol/codex-acp";
+    if path.canonicalize().is_ok_and(|path| path.to_string_lossy().replace('\\', "/").contains(PACKAGE)) {
+        return true;
+    }
+    is_cmd_shim(path) && std::fs::read_to_string(path)
+        .is_ok_and(|shim| shim.replace('\\', "/").contains(PACKAGE))
 }
 
 /// 把档案改写成「npx 免装运行」的那一份(纯函数,便于测试)。
@@ -629,9 +640,9 @@ mod tests {
         let npx = Path::new("C:/Program Files/nodejs/npx.cmd");
         let fallback = fallback_profile(&claude.profile, claude, npx);
         assert_eq!(fallback.program, "C:/Program Files/nodejs/npx.cmd");
-        assert_eq!(fallback.args, vec!["-y", "@zed-industries/claude-code-acp"]);
+        assert_eq!(fallback.args, vec!["-y", "@agentclientprotocol/claude-agent-acp@0.114.0"]);
         // 档案本体不动:装好全局包之后自然回到本地入口。
-        assert_eq!(claude.profile.program, "claude-code-acp");
+        assert_eq!(claude.profile.program, "claude-agent-acp");
         assert!(claude.profile.args.is_empty());
     }
 

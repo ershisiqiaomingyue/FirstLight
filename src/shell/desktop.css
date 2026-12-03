@@ -101,7 +101,7 @@
   color: hsl(var(--foreground));
 }
 
-.desktop-nav-item[data-destination="learn"] {
+.desktop-nav-item[aria-label="本机用户"] {
   margin-top: auto;
 }
 

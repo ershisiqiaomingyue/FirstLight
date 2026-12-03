@@ -23,7 +23,6 @@ export function Composer({
   value,
   placeholder,
   canSend,
-  beamEnabled,
   phase,
   onChange,
   onPick,
@@ -36,7 +35,6 @@ export function Composer({
   value: string;
   placeholder: string;
   canSend: boolean;
-  beamEnabled: boolean;
   phase: string | undefined;
   onChange: (value: string) => void;
   onPick: () => void;
@@ -58,7 +56,7 @@ export function Composer({
   }
 
   const reducedMotion = useReducedMotion();
-  const beams = promptBeams(phase, canSend, reducedMotion || !beamEnabled);
+  const beams = promptBeams(phase, canSend, reducedMotion);
   const actionLabel = phase === "cancelling" ? "正在停止" : busy ? "停止" : "发送";
   return (
     <BorderBeam
