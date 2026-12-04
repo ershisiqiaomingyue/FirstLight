@@ -657,3 +657,11 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - `src/pages/settings/AgentSettings.tsx` 安装/更新期间按钮内显示同一款环形进度条（`size-4`、不显示数字），轨道色与右下角面板一致，阶段文案在安装中/验证中之间切换。
 - `AGENTS.md`、`design.md` 写入规则：更新进度只用这个环形组件、阶段百分比只从 `updatePhases.ts` 取、更新行只排两行文字、进度环与按钮在右侧、状态走 `sr-only`。
 - 验证：`npm run build` 通过（tsc --noEmit + vite build）；`npm test` 19/19；`git diff --check` 无空白错误。CUA 开发版窗口 141478（pid 30288）在 Debug → 更新进度 预览下截图核对：运行态 66%（紫色弧从 12 点顺时针、浅灰轨道、居中 66、右侧暂停按钮）、暂停态 74%（弧转灰、按钮变继续）、完成态 100% 后进度环隐藏并回到更新按钮；暂停/继续按钮点击后无障碍树同步出现「继续更新 Codex」「暂停更新 Codex」。设置页的环形进度条要真实安装才会出现，本轮未触发安装，仅静态核对代码路径。系统减少动态效果只做了 `motion-reduce` 类核对，未改系统设置实测。真实更新仍不可实测：GitHub 发行版接口 404。
+
+## 更新进度环缩小与关闭后气泡（2026-12-05）
+
+- 进度环外径 40px → 32px（`size-8`），中间数字 11px → 10px，保留 `tabular-nums`。CUA 截图里轨道、进度弧和「15」都清楚，右侧更新/暂停按钮高度与环相当。
+- `collapse()` 收紧焦点处理：先用 `document.activeElement.matches(":focus-visible")` 判断是否键盘操作，只有键盘关闭才把焦点送回右下角入口。Rain UI 的 `Tooltip` 在 `onFocus` 时也弹出，鼠标关闭后程序化聚焦会让「打开版本更新」气泡一直挂在画面上。
+- 规则写进 AGENTS.md（浮层关闭与带气泡入口的焦点处理）；design.md 更新环尺寸与数字字号。
+- 验证：`npm run build` 通过；`npm test` 19/19；CUA 窗口 141478（pid 30288）在 Debug → 更新进度预览里点「更新 Codex」后出现 32px 环（15%，紫弧 + 灰轨道 + 居中 15），再点关闭按钮，无障碍树里不再有 ToolTip 节点，截图只剩圆形入口按钮。
+- 未验证：键盘关闭后焦点回到入口这条路径（UIA Invoke 不产生 `:focus-visible`，只能按代码路径推断）；真实安装的进度仍未实测。

@@ -91,13 +91,17 @@ export function StartupUpdates({ preview, onDismissPreview }: {
   if (!isTauri() && !preview) return null;
 
   function collapse(dismiss: boolean) {
+    // 只有键盘操作才把焦点送回入口。Rain UI 的 Tooltip 在 onFocus 时也会弹出，
+    // 鼠标关闭面板后如果程序化聚焦入口，气泡会一直挂在右下角。
+    const keyboard = document.activeElement instanceof HTMLElement
+      && document.activeElement.matches(":focus-visible");
     if (preview) {
       if (dismiss) onDismissPreview();
       else setPreviewMinimized(true);
     } else {
       setPanel(dismiss ? "dismissed" : "minimized");
     }
-    requestAnimationFrame(() => launcher.current?.focus());
+    if (keyboard) requestAnimationFrame(() => launcher.current?.focus());
   }
 
   function changeJob(next?: UpdateJob) {
@@ -219,7 +223,7 @@ export function StartupUpdates({ preview, onDismissPreview }: {
             const action = paused ? "继续" : "暂停";
             return <UpdateRow key={agent.id} name={agent.name} change={agent} mark={<AgentIcon id={agent.id} size={16} />}>
               {running && !complete && <AnimatedCircularProgressBar
-                className="size-10 text-[11px] tabular-nums"
+                className="size-8 text-[10px] tabular-nums"
                 value={simulated ? simulated.progress : phasePercent(real?.phase)}
                 gaugePrimaryColor={paused ? "hsl(var(--muted-foreground))" : "hsl(var(--primary))"}
                 gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)"
