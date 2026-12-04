@@ -2,6 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { AppIcon, Button, Select, Switch, Tooltip } from "rain-ui";
 import { toast } from "sonner";
+import { useFullAccessConfirm } from "../conversation/FullAccessDialog";
 import { AgentIcon, optionChoices } from "../conversation/pickers";
 import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
 import type { Engine, Option } from "../conversation/types";
@@ -256,6 +257,7 @@ function EngineRow({
   onRefreshOptions: () => void;
   onDefaultChange: (optionId: string, value: string) => void;
 }) {
+  const { request, dialog } = useFullAccessConfirm();
   const configurable = (agentOptions ?? []).filter((option) => optionLabels[option.kind] && option.choices.length > 0);
   const showRemote = versions?.remote && versions.remote !== versions.local;
 
@@ -356,13 +358,16 @@ function EngineRow({
                 return (
                   <div key={option.id} className="contents max-[700px]:block">
                     <p className="text-xs text-muted-foreground">
-                      {optionLabels[option.kind]}
+                      {option.id === "permission" ? "默认权限" : optionLabels[option.kind]}
                     </p>
                     <Select
                       options={selectOptions}
                       value={current}
-                      onChange={(value) => onDefaultChange(option.id, value)}
-                      aria-label={`${engine.name}${optionLabels[option.kind]}`}
+                      onChange={(value) => {
+                        const label = selectOptions.find((choice) => choice.value === value)?.label;
+                        request(option.kind, value, typeof label === "string" ? label : undefined, () => onDefaultChange(option.id, value));
+                      }}
+                      aria-label={`${engine.name}${option.id === "permission" ? "默认权限" : optionLabels[option.kind]}`}
                       searchable={option.kind === "model" && option.choices.length > 8}
                       searchPlaceholder="搜索模型"
                       size="sm"
@@ -376,6 +381,7 @@ function EngineRow({
           ) : agentOptions && configurable.length === 0 ? (
             <p className="mt-4 text-xs text-muted-foreground">该智能体没有通过 ACP 提供可设置的默认模型或交互档位。</p>
           ) : null}
+          {dialog}
 
           {(engine.cliPath || engine.appPath) ? (
             <div className="mt-4 border-t border-border/70 pt-3">

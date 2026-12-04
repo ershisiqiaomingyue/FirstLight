@@ -121,9 +121,15 @@ pub struct Opened {
 pub struct AgentBackend {
     manager: EngineManager,
     store_path: PathBuf,
+    /// 当前 DeepSeek 进程启动时用的权限。空表示进程还没由这次启动记录，按官方默认档比较。
+    dsh_running_permission: std::sync::Mutex<Option<String>>,
 }
 
 impl AgentBackend {
+    pub fn dsh_has_live_jobs(&self) -> bool {
+        crate::dsh_observer::has_live_jobs(&self.store_path)
+    }
+
     /// `store_path` 是引擎配置落盘的位置，放用户 appdata，不写安装目录。
     pub fn new(store_path: PathBuf) -> Result<Self, String> {
         let overlay_path = crate::dsh_models::overlay_path(&store_path);
@@ -141,15 +147,17 @@ impl AgentBackend {
             });
         if let Some(profile) = profile.as_mut() {
             let previous_args = profile.args.clone();
+            let previous_env = profile.env.clone();
             crate::dsh_models::apply_overlay_arg(
                 &mut profile.args,
                 overlay.as_deref(),
                 &overlay_path,
             );
-            if profile.args != previous_args || saved_index.is_none() && overlay.is_some() {
+            crate::dsh_observer::configure(profile, &store_path)?;
+            if profile.args != previous_args || profile.env != previous_env || saved_index.is_none() {
                 if let Some(index) = saved_index {
                     saved[index] = profile.clone();
-                } else if overlay.is_some() {
+                } else {
                     saved.push(profile.clone());
                 }
                 store.save(&saved).map_err(|error| error.to_string())?;
@@ -158,7 +166,67 @@ impl AgentBackend {
         Ok(Self {
             manager: EngineManager::new(store),
             store_path,
+            dsh_running_permission: std::sync::Mutex::new(None),
         })
+    }
+
+    /// 官方 ACP 不接收权限档。把选择写进 `DSH_PERMISSION_MODE`，需要时关掉已启动的进程。
+    ///
+    /// 返回是否已经关掉进程。调用方要把 DeepSeek 会话标成未连接，下一条消息才会重新拉起。
+    pub async fn align_dsh_permission(&self, mode: &str, restart: bool) -> Result<bool, String> {
+        let preset = preset_id("dsh").map_err(|error| error.to_string())?;
+        let mut profile = self
+            .manager
+            .profile(preset)
+            .await
+            .map_err(|error| error.to_string())?;
+        if profile.env.get("DSH_PERMISSION_MODE").map(String::as_str) != Some(mode) {
+            profile
+                .env
+                .insert("DSH_PERMISSION_MODE".into(), mode.to_string());
+            self.manager
+                .upsert_profile(profile)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        if !restart {
+            return Ok(false);
+        }
+        self.manager.shutdown_engine(preset).await;
+        self.dsh_running_permission
+            .lock()
+            .expect("dsh permission")
+            .take();
+        Ok(true)
+    }
+
+    pub async fn dsh_permission_restart_required(&self, mode: &str) -> bool {
+        if self.manager.connected_info("dsh").await.is_none() {
+            return false;
+        }
+        let running = self
+            .dsh_running_permission
+            .lock()
+            .expect("dsh permission")
+            .clone()
+            .unwrap_or_else(|| "workspace-write".into());
+        running != mode
+    }
+
+    async fn connect_engine(&self, engine_id: &str, preset: &str) -> AcpResult<EngineInfo> {
+        let already = self.manager.connected_info(preset).await.is_some();
+        let info = self.manager.connect(preset).await?;
+        if engine_id == "dsh" && !already {
+            let mode = self
+                .manager
+                .profile(preset)
+                .await
+                .ok()
+                .and_then(|profile| profile.env.get("DSH_PERMISSION_MODE").cloned())
+                .unwrap_or_else(|| "workspace-write".into());
+            *self.dsh_running_permission.lock().expect("dsh permission") = Some(mode);
+        }
+        Ok(info)
     }
 
     /// 连上引擎 → 拿到（或复用）会话 → 订阅它的事件。
@@ -173,7 +241,7 @@ impl AgentBackend {
         policy: PermissionPolicy,
     ) -> AcpResult<Opened> {
         let preset = preset_id(engine_id)?;
-        let info = self.manager.connect(preset).await?;
+        let info = self.connect_engine(engine_id, preset).await?;
         let mut view = self
             .manager
             .new_session(preset, conversation_key, cwd.to_path_buf(), policy)
@@ -191,6 +259,7 @@ impl AgentBackend {
         let preset = preset_id(engine_id)?;
         let mut profile = self.manager.profile(preset).await?;
         if engine_id == "dsh" {
+            crate::dsh_observer::disable(&mut profile, &self.store_path);
             let overlay = crate::dsh_models::sync_overlay(&self.store_path).map_err(|reason| {
                 AcpError::InvalidProfile {
                     profile: "dsh".into(),
@@ -250,7 +319,7 @@ impl AgentBackend {
         cwd: &Path,
     ) -> AcpResult<Opened> {
         let preset = preset_id(engine_id)?;
-        let info = self.manager.connect(preset).await?;
+        let info = self.connect_engine(engine_id, preset).await?;
         let mut view = self
             .manager
             .resume_session(
@@ -283,6 +352,19 @@ impl AgentBackend {
         let preset = preset_id(engine_id)?;
         self.manager
             .respond_permission(preset, request_id, option_id)
+            .await
+    }
+
+    /// 回答引擎的结构化提问。`content` 为 `None` 表示拒绝。
+    pub async fn answer_inquiry(
+        &self,
+        engine_id: &str,
+        request_id: &str,
+        content: Option<serde_json::Value>,
+    ) -> AcpResult<bool> {
+        let preset = preset_id(engine_id)?;
+        self.manager
+            .respond_inquiry(preset, request_id, content)
             .await
     }
 

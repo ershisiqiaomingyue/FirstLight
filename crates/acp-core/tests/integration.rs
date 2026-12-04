@@ -47,6 +47,10 @@ fn drain(event: &AcpSessionEvent) -> String {
             options,
             ..
         } => format!("permission_ask:{title}:{request_id}:{}", options.len()),
+        AcpSessionEvent::InquiryAsked { request_id, fields, .. } => {
+            format!("inquiry:{request_id}:{}", fields.len())
+        }
+        AcpSessionEvent::InquiryFinished { request_id } => format!("inquiry_finished:{request_id}"),
         AcpSessionEvent::PromptFinished(outcome) => match outcome {
             Ok(reason) => format!("prompt_finished:{reason:?}"),
             Err(error) => format!("prompt_finished:error:{error}"),

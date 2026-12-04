@@ -148,7 +148,7 @@ html[data-theme] .conversation-page .agent-process-group .agent-command-detail{
   padding: 0 10px;
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius-full);
-  background: hsl(var(--popover));
+  background: var(--floating-surface);
   box-shadow: var(--shadow-popover);
   color: hsl(var(--muted-foreground));
   font-size: var(--fs-label);

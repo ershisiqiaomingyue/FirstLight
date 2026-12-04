@@ -749,6 +749,17 @@ impl EngineManager {
         Ok(running.shared.respond_permission(request_id, option_id).await)
     }
 
+    /// 回答引擎的提问。`content` 为 `None` 表示拒绝。
+    pub async fn respond_inquiry(
+        &self,
+        engine_id: &str,
+        request_id: &str,
+        content: Option<serde_json::Value>,
+    ) -> AcpResult<bool> {
+        let running = self.running(engine_id).await?;
+        Ok(running.shared.respond_inquiry(request_id, content).await)
+    }
+
     /// 切换会话里的一个选项(模型 / 思考强度 / 模式)。
     ///
     /// 引擎常把「换模型」当成一次整体重置:换完模型顺手把思考强度打回默认档,
@@ -895,13 +906,42 @@ impl EngineManager {
 
     /// 关闭单个会话(对话被删除时调用)。
     pub async fn close_session(&self, engine_id: &str, conversation_key: &str) {
-        let mut engines = self.engines.write().await;
-        let Some(running) = engines.get_mut(engine_id) else {
-            return;
+        let (shared, acp_session_id, supports_close) = {
+            let mut engines = self.engines.write().await;
+            let Some(running) = engines.get_mut(engine_id) else {
+                return;
+            };
+            let Some(id) = running.by_conversation.remove(conversation_key) else {
+                return;
+            };
+            let supports_close = running
+                .handle
+                .info
+                .raw
+                .pointer("/agentCapabilities/sessionCapabilities/close")
+                .is_some_and(serde_json::Value::is_object);
+            (running.handle.shared.clone(), id, supports_close)
         };
-        if let Some(acp_session_id) = running.by_conversation.remove(conversation_key) {
-            running.handle.shared.sessions.write().await.remove(&acp_session_id);
+        if supports_close {
+            let connection = shared.connection.read().await.clone();
+            if let Some(connection) = connection {
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    send_untyped(
+                        &connection,
+                        "session/close",
+                        serde_json::json!({ "sessionId": &acp_session_id }),
+                    ),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => tracing::warn!(%engine_id, %error, "远端会话关闭失败"),
+                    Err(_) => tracing::warn!(%engine_id, "远端会话关闭超时"),
+                }
+            }
         }
+        shared.sessions.write().await.remove(&acp_session_id);
     }
 }
 

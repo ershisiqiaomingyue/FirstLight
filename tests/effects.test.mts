@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { promptBeams, sessionMarker, visibleOrb } from "../src/pages/conversation/effects.ts";
+import { formatTurnElapsed, promptBeams, sessionMarker, visibleOrb } from "../src/pages/conversation/effects.ts";
+
+test("round duration changes units at a minute and an hour", () => {
+  assert.equal(formatTurnElapsed(-5), "0秒");
+  assert.equal(formatTurnElapsed(59_999), "59秒");
+  assert.equal(formatTurnElapsed(60_000), "1分 0秒");
+  assert.equal(formatTurnElapsed(3_599_999), "59分 59秒");
+  assert.equal(formatTurnElapsed(3_600_000), "1小时 0分 0秒");
+  assert.equal(formatTurnElapsed(7_505_000), "2小时 5分 5秒");
+});
 
 test("prompt beams follow send readiness, play, pause and reduced motion", () => {
   assert.deepEqual(promptBeams("completed", false, false), { composer: false, action: false });

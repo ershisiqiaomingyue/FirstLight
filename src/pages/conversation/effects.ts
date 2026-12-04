@@ -19,6 +19,16 @@ export function isTurnRunning(phase: string): boolean {
   return ACTIVE.has(phase) || phase === "waiting_permission";
 }
 
+export function formatTurnElapsed(milliseconds: number): string {
+  const total = Math.floor(Math.max(0, milliseconds) / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = total % 60;
+  if (hours) return `${hours}小时 ${minutes}分 ${seconds}秒`;
+  if (minutes) return `${minutes}分 ${seconds}秒`;
+  return `${seconds}秒`;
+}
+
 export function promptBeams(phase: string | undefined, canSend: boolean, reducedMotion: boolean) {
   const active = !reducedMotion && (canSend || (phase !== undefined && ANIMATED.has(phase)));
   return { composer: active, action: active };

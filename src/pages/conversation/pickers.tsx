@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { useFullAccessConfirm } from "./FullAccessDialog";
 import {
   AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuPortal, DropdownMenuRadioGroup,
@@ -47,6 +48,7 @@ const modeLabels: Record<string, string> = {
   yolo: "自动批准", autoedit: "自动编辑",
   readonly: "只读", workspacewrite: "工作区可写",
   agent: "智能体模式", agentfullaccess: "智能体完全访问", fullaccess: "完全访问",
+  dangerfullaccess: "完全访问",
 };
 
 const effortLabels: Record<string, string> = {
@@ -150,7 +152,7 @@ export function AgentPicker({ engines, value, disabled, inDialog, onChange }: Ag
       disabled={disabled}
       placeholder="选择智能体"
       aria-label="选择智能体"
-      className={inDialog ? "w-full" : "prompt-control w-auto max-w-44 rounded-full shadow-none"}
+      className={inDialog ? "w-full" : "prompt-control prompt-agent-control w-auto max-w-44 rounded-full shadow-none"}
     />
   );
 }
@@ -161,16 +163,26 @@ type ControlProps = {
 };
 
 export function ModePicker({ mode, disabled, onOptionChange }: ControlProps & { mode: Option }) {
-  return <Select
-    options={optionChoices(mode)}
-    value={mode.current}
-    onChange={(value) => onOptionChange(mode.id, value)}
-    size="sm"
-    disabled={disabled}
-    aria-label="交互模式"
-    placeholder="交互模式"
-    className="prompt-control w-auto max-w-40 rounded-full shadow-none"
-  />;
+  const { request, dialog } = useFullAccessConfirm();
+  const choices = optionChoices(mode);
+  return (
+    <>
+      <Select
+        options={choices}
+        value={mode.current}
+        onChange={(value) => {
+          const label = choices.find((choice) => choice.value === value)?.label;
+          request(mode.kind, value, typeof label === "string" ? label : undefined, () => onOptionChange(mode.id, value));
+        }}
+        size="sm"
+        disabled={disabled}
+        aria-label={mode.id === "permission" ? "权限" : "交互模式"}
+        placeholder={mode.id === "permission" ? "权限" : "交互模式"}
+        className="prompt-control prompt-mode-control w-auto max-w-40 rounded-full shadow-none"
+      />
+      {dialog}
+    </>
+  );
 }
 
 export function ModelPicker({ engineId, model, effort, effortHint, disabled, onOptionChange }: ControlProps & {
@@ -201,7 +213,7 @@ export function ModelPicker({ engineId, model, effort, effortHint, disabled, onO
       <span className="inline-flex min-w-0" tabIndex={disabled ? 0 : undefined}>
       <DropdownMenuTrigger asChild>
         <Button variant="secondary" size="sm" disabled={disabled} aria-label="模型与思考强度"
-          icon={<AgentIcon id={engineId} />} className="prompt-control max-w-44 rounded-full">
+          icon={<AgentIcon id={engineId} />} className="prompt-control prompt-model-control max-w-44 rounded-full">
           <span className="truncate">{modelLabel(model) ?? (model ? "选择模型" : "思考强度")}</span>
           <AppIcon name="chevron-down" size={12} aria-hidden />
         </Button>

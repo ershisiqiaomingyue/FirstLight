@@ -2,25 +2,32 @@ import { useState } from "react";
 import { Toaster } from "sonner";
 import { ArtifactsPage } from "./pages/artifacts/ArtifactsPage";
 import { ConversationPage } from "./pages/conversation/ConversationPage";
+import { RemoveWorkspaceItemDialog, type RemovalPrompt } from "./pages/conversation/RemoveWorkspaceItemDialog";
+import type { PromptPreview } from "./pages/conversation/types";
 import { LearnPage } from "./pages/learn/LearnPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
 import { DesktopMenu, DesktopNavigation, type Surface } from "./shell/DesktopChrome";
+import { StartupUpdates, type UpdatePreview } from "./shell/StartupUpdates";
 import "./shell/desktop.css";
 
 export function App() {
   const [surface, setSurface] = useState<Surface>("home");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewSidebar, setPreviewSidebar] = useState(false);
-  const [permissionPreview, setPermissionPreview] = useState(false);
+  const [promptPreview, setPromptPreview] = useState<PromptPreview>(null);
+  const [updatePreview, setUpdatePreview] = useState<UpdatePreview>(null);
+  const [removalPreview, setRemovalPreview] = useState<RemovalPrompt | null>(null);
 
   return (
     <div className="desktop-shell">
-      <Toaster position="bottom-right" containerAriaLabel="操作通知"
+      <Toaster position="top-center" offset={54} containerAriaLabel="操作通知"
         toastOptions={{ className: "firstlight-toast", style: {
-          background: "hsl(var(--popover))",
           color: "hsl(var(--popover-foreground))",
           borderColor: "hsl(var(--border))",
         } }} />
+      <StartupUpdates preview={updatePreview} onDismissPreview={() => setUpdatePreview(null)} />
+      <RemoveWorkspaceItemDialog prompt={removalPreview} onCancel={() => setRemovalPreview(null)}
+        onConfirm={() => setRemovalPreview(null)} />
       <DesktopMenu
         surface={surface}
         onNavigate={setSurface}
@@ -34,11 +41,16 @@ export function App() {
             setPreviewSidebar(enabled);
             if (enabled) setSurface("home");
           },
-          permissionPreview,
-          onPermissionPreviewChange: (enabled) => {
-            setPermissionPreview(enabled);
-            if (enabled) setSurface("home");
+          promptPreview,
+          onPromptPreviewChange: (kind) => {
+            setPromptPreview(kind);
+            if (kind) setSurface("home");
           },
+          onPreviewUpdates: (kind) => {
+            setPromptPreview(null);
+            setUpdatePreview(kind);
+          },
+          onPreviewRemoval: (kind) => setRemovalPreview({ kind, name: kind === "project" ? "示例项目" : "示例对话" }),
         }}
       />
       <div className="desktop-body">
@@ -48,8 +60,8 @@ export function App() {
             <ConversationPage
               active={surface === "home"}
               preview={previewSidebar}
-              permissionPreview={permissionPreview}
-              onDismissPermissionPreview={() => setPermissionPreview(false)}
+              promptPreview={promptPreview}
+              onDismissPromptPreview={() => setPromptPreview(null)}
               selectedId={selectedId}
               onSelect={setSelectedId}
             />

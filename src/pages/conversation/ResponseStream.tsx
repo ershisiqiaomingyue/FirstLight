@@ -6,7 +6,7 @@ const frameInterval = 24;
 const catchUpFrames = 24;
 
 // Response Stream's typewriter pattern, driven by the accumulated reply from ACP.
-export function ResponseStream({ text }: { text: string }) {
+export function ResponseStream({ text, plain = false }: { text: string; plain?: boolean }) {
   const [displayed, setDisplayed] = useState("");
   const visible = useRef("");
   const lastFrame = useRef(0);
@@ -53,5 +53,6 @@ export function ResponseStream({ text }: { text: string }) {
     };
   }, [text]);
 
-  return <MessageMarkdown text={text.startsWith(displayed) ? displayed : text} />;
+  const current = text.startsWith(displayed) ? displayed : text;
+  return plain ? <>{current}</> : <MessageMarkdown text={current} />;
 }

@@ -1,7 +1,11 @@
 import { useState } from "react";
-import { AppIcon, Button, UICheckbox } from "rain-ui";
+import { AppIcon, Button, Checkbox } from "rain-ui";
+import { toast } from "sonner";
 import { debugHandshake, loadSnapshot, refreshAgents } from "../pages/conversation/api";
 import { clearChoices, rememberedChoices } from "../pages/conversation/enginePrefs";
+import type { RemovalPrompt } from "../pages/conversation/RemoveWorkspaceItemDialog";
+import type { PromptPreview } from "../pages/conversation/types";
+import type { UpdatePreview } from "./StartupUpdates";
 import { agentMode, chatEngines } from "../pages/settings/agentMode";
 
 /**
@@ -13,13 +17,19 @@ import { agentMode, chatEngines } from "../pages/settings/agentMode";
 export function DebugPanel({
   preview,
   onPreviewChange,
-  permissionPreview,
-  onPermissionPreviewChange,
+  promptPreview,
+  onPromptPreviewChange,
+  onPreviewUpdates,
+  onPreviewRemoval,
+  onClose,
 }: {
   preview: boolean;
   onPreviewChange: (enabled: boolean) => void;
-  permissionPreview: boolean;
-  onPermissionPreviewChange: (enabled: boolean) => void;
+  promptPreview: PromptPreview;
+  onPromptPreviewChange: (kind: PromptPreview) => void;
+  onPreviewUpdates: (kind: NonNullable<UpdatePreview>) => void;
+  onPreviewRemoval: (kind: RemovalPrompt["kind"]) => void;
+  onClose: () => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
@@ -104,6 +114,7 @@ export function DebugPanel({
           output.push(`  ${option.kind} ${option.id} = ${option.current} · ${option.choices.length} 档`);
         }
         if (session.permission) output.push(`  待授权：${session.permission.tool}`);
+        if (session.inquiry) output.push(`  待回答：${session.inquiry.fields.length} 项`);
       }
       return output;
     });
@@ -172,18 +183,46 @@ export function DebugPanel({
     { label: "安装清单", run: installPlan },
     { label: "清除档位", run: forgetPrefs },
   ];
+  const previews = [
+    { label: "成功提示", run: () => toast.success("项目已删除（预览）") },
+    { label: "失败提示", run: () => toast.error("删除对话失败（预览）", { description: "示例：对话记录暂时无法读取。" }) },
+    { label: "警告提示", run: () => toast.warning("未保存的更改（预览）") },
+    { label: "普通提示", run: () => toast.info("提示预览") },
+    { label: "删除项目确认", run: () => onPreviewRemoval("project") },
+    { label: "删除对话确认", run: () => onPreviewRemoval("conversation") },
+    { label: "版本更新", run: () => onPreviewUpdates("list") },
+    { label: "更新进度", run: () => onPreviewUpdates("progress") },
+  ];
 
   return (
     <div className="flex flex-col gap-1">
       <p className="px-2 py-1 text-xs font-medium text-muted-foreground">组件调试</p>
       <label className="desktop-debug-option">
-        <UICheckbox checked={preview} onCheckedChange={(checked) => onPreviewChange(checked === true)} />
+        <Checkbox checked={preview} onChange={onPreviewChange} />
         <span>对话导航内容</span>
       </label>
       <label className="desktop-debug-option">
-        <UICheckbox checked={permissionPreview} onCheckedChange={(checked) => onPermissionPreviewChange(checked === true)} />
+        <Checkbox checked={promptPreview === "permission"} onChange={(checked) => {
+          onPromptPreviewChange(checked ? "permission" : null);
+          if (checked) onClose();
+        }} />
         <span>工具授权</span>
       </label>
+      <label className="desktop-debug-option">
+        <Checkbox checked={promptPreview === "inquiry"} onChange={(checked) => {
+          onPromptPreviewChange(checked ? "inquiry" : null);
+          if (checked) onClose();
+        }} />
+        <span>AI 询问</span>
+      </label>
+      <div className="grid grid-cols-2 gap-1">
+        {previews.map(({ label, run: show }) => (
+          <Button key={label} type="button" variant="secondary" size="sm" onClick={() => {
+            onClose();
+            show();
+          }}>{label}</Button>
+        ))}
+      </div>
       <p className="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">引擎自检</p>
       <div className="grid grid-cols-2 gap-1">
         {measures.map(({ label, run: task }) => (

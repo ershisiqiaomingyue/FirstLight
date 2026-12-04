@@ -2,7 +2,9 @@ import { BotAvatar } from "bot-avatars";
 import { useId, useState, type ReactNode } from "react";
 import { AppIcon, Button, Spinner, Tooltip, UICard } from "rain-ui";
 import { isTurnRunning } from "./effects";
-import type { ChatMessage, Session } from "./types";
+import { EditedFileList, TurnDiffCard } from "./TurnDiffRollup";
+import { fileChangesFromTools, isCompletedFileEdit, type FileChange } from "./turnEdits";
+import type { ChatMessage, Session, ToolCall } from "./types";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { ResponseStream } from "./ResponseStream";
 import { useCopyFeedback } from "./useCopyFeedback";
@@ -19,27 +21,47 @@ export function ConversationEmptyState() {
 }
 export function ConversationThread({
   session,
+  activePath = null,
+  onOpenFile,
 }: {
-  session: Session;
+  session: Pick<Session, "messages" | "phase" | "backgroundToolMessageIds">;
+  activePath?: string | null;
+  onOpenFile?: (file: FileChange) => void;
 }) {
   const running = isTurnRunning(session.phase);
   const blocks = toBlocks(session.messages);
   const last = blocks[blocks.length - 1];
   return (
     <div className="workspace-stream" aria-label="对话消息">
-      {renderStream(blocks, running, last)}
+      {renderStream(blocks, running, last, new Set(session.backgroundToolMessageIds), activePath, onOpenFile)}
     </div>
   );
 }
 
-function renderStream(blocks: Block[], running: boolean, last: Block | undefined): ReactNode[] {
+function renderStream(
+  blocks: Block[],
+  running: boolean,
+  last: Block | undefined,
+  backgroundToolIds: ReadonlySet<string>,
+  activePath: string | null,
+  onOpenFile?: (file: FileChange) => void,
+): ReactNode[] {
   const rows: { id: string; kind: "user" | "assistant"; nodes: ReactNode[] }[] = [];
   let turn: ReactNode[] = [];
   let turnId = "";
+  let turnEdits: ToolCall[] = [];
+  let lastReplyEnd: number | null | undefined;
   const pushTurn = () => {
+    if (turnEdits.length) {
+      const files = fileChangesFromTools(turnEdits);
+      turnEdits = [];
+      if (files.length) pushPiece(`files-${turnId || files[0].path}`, <TurnDiffCard key={`files-${turnId || files[0].path}`}
+        files={files} activePath={activePath} onOpen={onOpenFile} endTime={<MessageEndTime completedAt={lastReplyEnd} />} />);
+    }
     if (!turn.length) return;
     rows.push({ id: turnId, kind: "assistant", nodes: turn });
     turn = [];
+    lastReplyEnd = undefined;
   };
   const pushPiece = (id: string, node: ReactNode) => {
     if (!turn.length) turnId = id;
@@ -51,7 +73,11 @@ function renderStream(blocks: Block[], running: boolean, last: Block | undefined
     const tools = process.filter((block) => block.kind === "tool").length;
     const live = running && process.some((block) => block === last);
     const spent = processElapsed(process) ?? 0;
-    pushPiece(process[0].id, <ProcessRun key={process[0].id} blocks={process} tools={tools} spent={spent} live={live} />);
+    const background = process.filter((block) => backgroundToolIds.has(block.id)).length;
+    for (const block of process) {
+      if (block.tool && isCompletedFileEdit(block.tool)) turnEdits.push(block.tool);
+    }
+    pushPiece(process[0].id, <ProcessRun key={process[0].id} blocks={process} tools={tools} spent={spent} live={live} background={background} activePath={activePath} onOpenFile={onOpenFile} />);
     process = [];
   };
   for (const block of blocks) {
@@ -84,9 +110,10 @@ function renderStream(blocks: Block[], running: boolean, last: Block | undefined
       ));
       continue;
     }
+    lastReplyEnd = block.completedAt;
     pushPiece(
       block.id,
-      <MessageContent key={block.id} block={block} streaming={running && block === last} />,
+      <MessageContent key={block.id} block={block} streaming={running && block === last} copyable={turnEdits.length === 0} />,
     );
   }
   flush();
@@ -98,33 +125,46 @@ function renderStream(blocks: Block[], running: boolean, last: Block | undefined
   ));
 }
 
-const messageDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+const messageDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
 
-function MessageContent({ block, fromUser = false, streaming = false }: { block: Block; fromUser?: boolean; streaming?: boolean }) {
+function MessageEndTime({ completedAt }: { completedAt?: number | null }) {
+  if (completedAt == null) return null;
+  const date = new Date(completedAt);
+  if (!Number.isFinite(date.getTime())) return null;
+  return <time className="conversation-message-time" dateTime={date.toISOString()}>{messageDate.format(date)}</time>;
+}
+
+function MessageContent({ block, fromUser = false, streaming = false, copyable = true }: { block: Block; fromUser?: boolean; streaming?: boolean; copyable?: boolean }) {
   const { copied, copy, failure } = useCopyFeedback();
-  const timestamp = block.completedAt ?? block.startedAt;
-  const date = typeof timestamp === "number" ? new Date(timestamp) : null;
   return (
     <article className="conversation-message-row" aria-label={fromUser ? "你的消息" : "助手回复"}>
       <div className={fromUser ? "workspace-user-bubble" : "workspace-reply"}>
         {streaming ? <ResponseStream text={block.text} /> : <MessageMarkdown text={block.text} />}
       </div>
-      {!streaming && <footer className="conversation-message-actions">
-        <Tooltip asChild content={failure || (copied ? "已复制" : "复制消息")}>
-          <Button type="button" variant="ghost" size="icon-xs"
-            aria-label={copied ? "已复制" : "复制消息"} onClick={() => void copy(block.text)}
-            icon={<AppIcon name={copied ? "check" : "copy"} size={13} />} />
-        </Tooltip>
+      {!streaming && copyable && <footer className="conversation-message-actions">
+          <Tooltip asChild content={failure || (copied ? "已复制" : "复制消息")}>
+            <Button type="button" variant="ghost" size="icon-xs"
+              aria-label={copied ? "已复制" : "复制消息"} onClick={() => void copy(block.text)}
+              icon={<AppIcon name={copied ? "check" : "copy"} size={13} />} />
+          </Tooltip>
+        <MessageEndTime completedAt={block.completedAt} />
         {failure && <span role="alert">{failure}</span>}
-        {!fromUser && date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{messageDate.format(date)}</time>}
       </footer>}
     </article>
   );
 }
 
-function ProcessRun({ blocks, tools, spent, live }: { blocks: Block[]; tools: number; spent: number; live: boolean }) {
+function ProcessRun({ blocks, tools, spent, live, background, activePath, onOpenFile }: {
+  blocks: Block[];
+  tools: number;
+  spent: number;
+  live: boolean;
+  background: number;
+  activePath: string | null;
+  onOpenFile?: (file: FileChange) => void;
+}) {
   const [expanded, setExpanded] = useState<boolean>();
-  const open = expanded ?? live;
+  const open = expanded ?? (live || background > 0);
   const detailId = useId();
   const last = blocks[blocks.length - 1];
   const timing = formatDuration(spent);
@@ -133,13 +173,12 @@ function ProcessRun({ blocks, tools, spent, live }: { blocks: Block[]; tools: nu
       <button type="button" className="fl-run-summary" aria-controls={detailId} aria-expanded={open} onClick={() => setExpanded(!open)}>
         <AppIcon name={open ? "chevron-down" : "chevron-right"} size={14} />
         <b>执行过程 · {tools} 步</b>
+        {background > 0 && <span className="fl-run-time"><Spinner size={13} />后台运行 {background} 项</span>}
         {timing ? <span className="fl-run-time"><AppIcon name="clock" size={13} />{timing}</span> : null}
       </button>
       {open ? (
         <div id={detailId} className="fl-run-body">
-          {blocks.map((block) => block.kind === "thought"
-            ? <ThoughtBlock key={block.id} text={block.text} running={live && block === last} startedAt={block.startedAt} completedAt={block.completedAt} />
-            : <ToolStep key={block.id} text={block.text} tool={block.tool} />)}
+          {processNodes(blocks, live, last, activePath, onOpenFile)}
         </div>
       ) : null}
     </section>
@@ -154,6 +193,36 @@ interface Block {
   tool?: ChatMessage["tool"];
   startedAt?: number | null;
   completedAt?: number | null;
+}
+
+function processNodes(
+  blocks: Block[],
+  live: boolean,
+  last: Block | undefined,
+  activePath: string | null,
+  onOpenFile?: (file: FileChange) => void,
+): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let edits: ToolCall[] = [];
+  const flushEdits = () => {
+    if (!edits.length) return;
+    const files = fileChangesFromTools(edits);
+    const key = edits[0].callId || files[0]?.path || "edits";
+    if (files.length) nodes.push(<EditedFileList key={key} files={files} activePath={activePath} onOpen={onOpenFile} />);
+    edits = [];
+  };
+  for (const block of blocks) {
+    if (block.kind === "tool" && block.tool && isCompletedFileEdit(block.tool)) {
+      edits.push(block.tool);
+      continue;
+    }
+    flushEdits();
+    nodes.push(block.kind === "thought"
+      ? <ThoughtBlock key={block.id} text={block.text} running={live && block === last} startedAt={block.startedAt} completedAt={block.completedAt} />
+      : <ToolStep key={block.id} text={block.text} tool={block.tool} />);
+  }
+  flushEdits();
+  return nodes;
 }
 
 function toBlocks(messages: ChatMessage[]): Block[] {
@@ -337,7 +406,9 @@ function ThoughtBlock({
       </button>
       {open ? (
         <UICard id={detailId} className="fl-thought-body" tabIndex={0} aria-label="思考详情">
-          {running ? <ResponseStream text={text} /> : <MessageMarkdown text={text} />}
+          <div className="fl-thought-text">
+            {running ? <ResponseStream text={text} plain /> : text}
+          </div>
         </UICard>
       ) : null}
     </div>

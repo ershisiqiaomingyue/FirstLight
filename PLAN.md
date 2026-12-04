@@ -477,3 +477,172 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - App.tsx / rain.css 配置应用级 Sonner 与主题颜色。NetworkSettings.tsx / AgentSettings.tsx 统一按钮和操作反馈，禁用开关接 Rain UI Tooltip。首次 npm run build 通过。design.md 记录按钮变体、状态与反馈场景。
 - settings.css 统一次级按钮悬停状态。Chromium 验证禁用开关 Tooltip 悬停、键盘聚焦及 Escape，验证保存和检测的颜色、描边、圆角、高度一致，保存忙碌态和 Sonner 成功／失败反馈。npm test 9/9。
 - FirstLight 开发版 CUA 确认 ZCode 启用说明、开关禁用状态及网络保存按钮；最终 npm run build 和 git diff --check 通过。保存结果由模拟桌面接口验证，未写入实际代理配置。
+- 未连接时模型和交互模式先记在会话上，下一条消息再下发，避免 codex-acp「尚未连接」拒绝切换。DeepSeek 官方 ACP 没有权限档，对话和设置补上 `read-only` / `workspace-write` / `danger-full-access`，写入 `DSH_PERMISSION_MODE`，已有进程且没有会话在跑时重连后生效。`cargo test --manifest-path src-tauri/Cargo.toml --lib dsh_permission --offline` 1 通过，`npx tsc --noEmit` 通过，`npm test` 9/9，`git diff --check` 通过。未在本轮重新点桌面窗口。
+- 切到完全访问或智能体完全访问时，对话、新建对话和设置默认档位先确认，取消保持原值。一轮里已完成的文件修改在执行过程中显示「已编辑 N 个文件」，回复末尾显示「N 个文件已更改」，查看只展开工具带回的逐行差异。`npx tsc --noEmit` 通过，`npm test` 13/13。开发版窗口 787870（pid 40284）上，DeepSeek 会话从「工作区可写」点「完全访问」出现「允许完全访问？」，取消后仍是「工作区可写」。同一会话 `random_note.md` 显示「已编辑 1 个文件」和「1 个文件已更改」，查看展开 +9 行。已收起查看和执行过程。设置与新建对话未再点。
+- 改动卡片和执行过程里的文件可以点开，预览出现在对话右侧，复制在预览底部。文件种类沿用 Orca 的 `file-preview-kind`。读取限制在当前工作区。`npx tsc --noEmit` 通过，`npm test` 14/14，`cargo test --manifest-path src-tauri/Cargo.toml --lib file_preview --offline` 1 通过。当前开发版窗口 7997024（pid 5652）处于最小化，点击被拒绝，没有恢复前台，所以右侧预览没有在窗口里点过。新的读取命令要重启开发版才进正在跑的进程。
+- 右侧路径从工作区名开始，点某一段列出同级文件和文件夹，选文件就换预览。预览打开时藏起正文两侧拖宽条，正文栏改用剩下的宽度。`npx tsc --noEmit` 通过，`npm test` 17/17，`cargo test --manifest-path src-tauri/Cargo.toml --lib file_preview --offline` 1 通过。开发版窗口 1648448（pid 49104）上，`default / random_note.md` 点开后列出 `demo.html`、`demo.md`、`random_note.md`、`render_md.py`，当前文件处于选中。树上没有「调整正文」拖宽条。菜单已收起。导航没有改。
+- 右侧预览第一行是文件标签、关闭、折叠和全屏，第二行是路径、「查看更改」和带标记的「打开」。原文是单列行号；查看更改是两侧行号，新增绿色、删除红色，长段未改动收成「N 行未改动」。左缘可拖，宽度夹在 280px 与对话宽度的 72% 之间，并给正文留出 280px。文件卡圆角改为 28px，与输入框一致。顶栏收起按钮只在悬停、聚焦或侧栏已收起时出现。顶栏工具只留终端占位和对话操作。已连接的对话下一条走原来的 ACP 会话，状态是「正在发送」，不再 `session/new`；关闭、失败或 DeepSeek 换权限重连后才重新接上。elicitation 表单的单选、多选和是否弹出在输入栏上方，链接式提问和带必填但不支持字段的表单直接拒绝。`npx tsc --noEmit` 通过，`npm test` 18/18，`cargo test --manifest-path src-tauri/Cargo.toml --lib file_preview --offline` 1 通过，`cargo test --manifest-path crates/acp-core/Cargo.toml --offline --lib --tests --no-run` 编译通过。本机没有正在运行的 FirstLight 进程，窗口没有点过。`answer_inquiry` 要等下次启动桌面版才进进程。
+- FilePreviewPane.tsx 将收缩和全屏控件归到预览栏最右，并补关闭提示和打开方式应用图标；npm run build 通过，Vite 仅提示 bundle 超过 500 kB。
+- TurnDiffRollup.tsx 在已编辑文件卡片底部增加复制文件清单操作，带成功和失败提示；npm run build 通过，保留现有 bundle 体积警告。
+- conversation.css 为预览栏增加独立的右侧布局控件组、折叠状态图标方向及关闭按钮柔和危险悬停色；预览标签圆角降为 8px。npm run build 通过，Vite 保留 bundle 体积警告。
+- execution-layout.css 将对话里的 Git 变更卡片改为 12px 紧凑圆角、分层分割线和底部操作栏，文件列表及头部统计分组更接近 Codex；npm run build 通过，仍有既有 bundle 体积警告。
+- design.md 细化 Codex 风格文件预览、Git 差异视图、应用图标、Tooltip、低圆角卡片和卡片底部复制操作；rg 校验新增设计约定命中。
+- FilePreviewPane.tsx 移除文件标签的浏览器原生 title 气泡，并在全屏状态显示还原窗口图标；npm run build 通过，仍有既有 bundle 体积警告。
+- TurnDiffRollup.tsx 将文件路径的 title 气泡换为 Rain UI Tooltip；npm run build 通过，仍有既有 bundle 体积警告。
+- Rain UI AppIcon.tsx 增加与 Codex 截图一致的全屏扩展角标 expand；FirstLight npm run build 通过，保留既有 bundle 体积警告。
+- FilePreviewPane.tsx 切换至新增的 Rain UI expand 图标；FirstLight 构建暂未通过，报 Rain UI dist 类型声明尚未包含 expand，待重建 rain-ui 后复验。
+- TurnDiffRollup.tsx 将复制文件清单按钮移到卡片外的底部操作行；execution-layout.css 收紧回复与变更卡片的纵向间距，并移除卡片顶边距。npm run build 通过。
+- Rain UI AppIcon.tsx 的 expand 声明由 node scripts/build-types.mjs 生成到 dist；Rain UI 完整 build 两次因 esbuild 删除临时文件时 Access is denied 失败，FirstLight 本身 npm run build 仍通过。
+- ConversationThread.tsx 对同一条包含已编辑文件的助手回合隐藏重复的正文复制，只保留文件清单下方的复制；普通消息复制不变。npm run build 通过。
+- file_preview.rs 为每个已安装的打开程序提取系统关联的真实 exe 图标并返回 PNG data URL，提取失败时允许前端回退图标。cargo check --manifest-path src-tauri/Cargo.toml 通过。
+- api.ts 的 FileOpener 增加真实应用图标 data URL 字段；npm run build 通过。
+- FilePreviewPane.tsx 使用每个打开程序从系统提取的实际图标展示在「打开」按钮和打开方式菜单；npm run build 通过。
+- conversation.css 为提取的应用 PNG 图标设置固定尺寸并移除旧字母占位样式；npm run build 通过。
+- design.md 增加对话页窄窗口规则：优先收起次要控件、对话列限制 640px、改动卡片标题不换行挤压；rg 校验规则已写入。
+- pickers.tsx 给智能体、交互模式、模型选择器增加窄屏样式标记；npm run build 通过（仅有既有大包体积提示）。
+- ConversationPage.tsx 为上下文圆环加窄屏隐藏标记；npm run build 通过（仅有既有大包体积提示）。
+- TurnDiffRollup.tsx 为文件改动卡片标题增加单行响应式挂钩；npm run build 通过（仅有既有大包体积提示）。
+- conversation.css 按对话容器宽度在 620px 隐藏上下文圆环与模式选择、420px 收紧输入栏并限制正文列到 640px；npm run build 通过（仅有既有大包体积提示）。
+- execution-layout.css 在窄窗将文件改动卡片标题保持单行，查看变更按钮换到独立行，隐藏装饰图标释放宽度；npm run build 通过（仅有既有大包体积提示）。
+- conversation.css 将输入栏次要控件收起阈值从 620px 调至 760px，以覆盖右侧预览开启时的窄中栏；npm run build 通过。
+- execution-layout.css 将改动卡片响应式切换点设为 760px，覆盖窄中栏中的标题换行；npm run build 通过。
+- conversation.css 将输入栏断点改为按 workspace-composer-stack 的实际宽度判断，并为正文列建立 reading 容器；npm run build 通过。
+- execution-layout.css 改动卡片断点改为按正文列宽度触发，避免用整个窗口宽度漏判窄列；npm run build 通过。
+- conversation.css 为小窗对话区域加 640px 上限并保留 24px 两侧空间，超出容器的记忆拖宽值会动态收敛；npm run build 通过。
+- 窄屏 CUA：开发版窗口 pid 15648 在正文约 600px 列宽时，权限模式与上下文圆环自动收起、模型选择和发送保持分离；已编辑卡标题单行、查看变更独占一行，无重叠。窗口已还原并关闭预览，cua-driver end_session 成功；git diff --check 通过，只有既有 LF/CRLF 提示。
+- FilePreviewPane.tsx 改用本地四角全屏／还原图标（避免 Rain UI dist 缺失 expand 导致空白），并将「打开」设为直接用当前首选应用打开、独立下箭头才展开菜单；npm run build 通过。
+- conversation.css 将拖拽 hover 改为中点短细手柄，不再整条亮紫；差异代码改为 13px/22px、文字降低绿红饱和度；「打开」和箭头分成相邻独立按钮。npm run build 与目标文件 git diff --check 通过。
+- conversation.css 将打开按钮组合收紧为 28px 高，箭头区 28px 宽，分隔线缩为居中 14px 细线；npm run build 通过。
+- design.md 固化四角全屏图标、短细拖拽手柄、Git 差异正文配色与打开／下箭头独立操作规范；rg 检查命中新增规则。
+- CUA 开发窗口验收：全屏／退出四角图标可见；窄短拖拽手柄及差异文字已渲染；点击独立下箭头仅展开方式菜单并显示 Cursor、Zed 等项，点空白可收起。npm run build、git diff --check 通过，只有既有 LF/CRLF 提示。
+- FilePreviewPane.tsx 在打开主按钮与菜单箭头之间加入独立分隔元素，并为窄屏图标态的差异切换补充 aria-label；npm run build 通过。
+- conversation.css 将输入栏上下文圈隐藏点由 540px 降至 460px、模式选择由 460px 降至 400px，最紧凑布局延后至 360px；打开组分隔线固定为居中 12px。npm run build 通过（仅既有 chunk 体积提示），git diff --check 通过（仅 LF/CRLF 提示）。
+- design.md 明确输入栏按 460/400/360px 逐级收敛，并记录预览栏 520/360px 窄屏规则与打开组分隔线尺寸；rg 校验规则命中，git diff --check 通过（仅 LF/CRLF 提示）。
+- CUA 在开发版 PID 15648 / 窗口 1313672 实测更新后界面：打开按钮与箭头间 12px 分隔线可见；当前输入栏宽度下工作区权限、上下文圈、模型和发送按钮均保留；预览窄栏工具项未拥挤。截图 firstlight-after.png，CUA 会话正常结束。
+- ConversationHeader.tsx 移除会话标题本身的 hover Tooltip，标题不再重复弹出提示；npm run build 通过（仅既有 chunk 体积提示），git diff --check 通过。
+- conversation.css 让对话侧栏折叠按钮常显，并将预览「打开」主按钮和箭头按钮分别绑定 hover／focus／展开态底色；npm run build 通过（仅既有 chunk 体积提示），git diff --check 通过（仅 LF/CRLF 提示）。
+- file_preview.rs 将 Windows「打开所在文件夹」从 Explorer 选中文件改为直接打开文件的父目录；cargo check --manifest-path src-tauri/Cargo.toml 通过。
+- design.md 更新对话标题无 Tooltip、侧栏收起按钮常显、打开组悬停态和打开父目录语义；rg 命中新增规范，git diff --check 通过（仅 LF/CRLF 提示）。
+- FilePreviewPane.tsx 移除包住整条路径与工具栏的原生 title，避免悬停「打开」和箭头时显示\\?\C:路径并遮住 Rain UI Tooltip；npm run build 通过（仅既有 chunk 体积提示）。
+- conversation.css 为打开主按钮和下箭头加上比默认底色明显的柔和 hover/focus 填充，并显式覆盖按钮底色；npm run build 通过（仅既有 chunk 体积提示），git diff --check 通过。
+- ConversationHeader.tsx 恢复左侧导航折叠按钮，并在终端右侧新增仅控制右侧预览的面板按钮；移除三个点菜单。npm run build 通过。
+- ConversationPage.tsx 右侧预览按钮改为关闭整个动态预览，不再保留 40px 折叠残栏；重新点文件改动可再打开。npm run build 通过。
+- FilePreviewPane.tsx 移除残栏折叠态，折叠全屏前行为结束；打开方式箭头改用独立 Tooltip 锚点，文件夹入口直接打开父目录。npm run build 通过。
+- conversation.css 分别区分左右面板图标与 hover 底色，移除残留折叠窄栏样式；inline code 改为单行省略。npm run build 与 git diff --check 通过（仅 LF/CRLF 提示）。
+- execution-layout.css 将已编辑卡片换行断点降至 420px，保留前置图标并让查看变更按钮留在标题行；npm run build 通过。
+- MessageMarkdown.tsx 长路径代码片段单行显示，Tooltip 展示完整路径；npm run build 通过。
+- design.md 明确左右折叠分别控制导航和右侧动态卡，右侧关闭后不留窄栏；记录差异卡片同行阈值、完整路径 Tooltip 与打开按钮各自 hover/Tooltip 规范。rg 和 git diff --check 通过（仅 LF/CRLF 提示）。
+- ConversationHeader.tsx 右侧预览开关改为始终常显，并按展开状态切换标签；npm run build 通过。
+- ConversationPage.tsx 右侧开关仅隐藏预览栏，保留 FilePreviewPane 实例与缓存；无已选文件时展开显示「无内容」。CUA 实测空状态、切换标签与已加载 random_note.md 的收起后恢复。
+- FilePreviewPane.tsx 隐藏时保留挂载状态，确保重新展开复用已加载内容；npm run build 通过。
+- conversation.css 增加隐藏面板与空内容占位样式，隐藏时不留窄栏；npm run build 与 git diff --check 通过（仅 LF/CRLF 提示）。
+- design.md 明确右侧预览开关常显、收起保留已加载缓存、无缓存显示「无内容」；rg 校验命中，git diff --check 通过（仅 LF/CRLF 提示）。
+- FirstLight 桌面验收：PID 4664 / 窗口 328570；验证常显开关、无内容占位、选择 random_note.md 后收起并重新展开可恢复预览。截图 firstlight-empty-preview.png、firstlight-cached-hidden.png、firstlight-cached-restored.png。
+- FilePreviewPane.tsx 将差异统计移出滚动区，npm run build 通过。
+- conversation.css 固定左侧行号，完整覆盖长行的变更底色，并加上增删标记线。npm run build 与 git diff --check 通过。CUA 窗口 328570 已查看新增行与顶部统计，未实拖横向滚动条。
+- FilePreviewPane.tsx 为预览模式按钮接入 Tooltip 与独立文本标签，npm run build 通过。
+- conversation.css 窄栏使用 28px 方形按钮居中图标，区分 hover 和键盘焦点底色。npm run build 通过。CUA 窗口 328570 确认可访问的「显示文件」按钮，未取得截图验证悬停。
+- conversation.css 将行内代码与正文垂直居中、收紧行高并限制为正文宽度的 65%，给前后正文留空间。npm run build 通过，未做桌面截图验收。
+- ConversationPage.tsx 保留右侧空面板节点以支持淡出，保持预览宽度与文件缓存。npm run build 通过。
+- conversation.css 为左右面板加入 180ms 淡入淡出，跟随系统减少动态效果。npm run build、git diff --check 通过，尚未完成桌面动效验收。
+- conversation.css 为右侧预览加入 240ms 滑入滑出与淡入淡出，正文同步伸缩，拖动调宽和减少动态效果时跳过布局过渡。npm run build、git diff --check 通过，未实测桌面动效。
+- FilePreviewResizeHandle.tsx 提取共用拖动手柄，使用指针捕获。npm run build 通过。
+- FilePreviewPane.tsx 与 ConversationPage.tsx 接入同一个手柄，空预览和文件预览共用宽度。npm run build 通过。
+- conversation.css 拖动期间即时更新布局。git diff --check 通过，尚未实际拖动桌面窗口。
+- rain.css 为 FirstLight 内所有 Rain UI UICheckbox 增强外框、勾选标记、hover 和键盘焦点对比度。npm run build、git diff --check 通过，未做桌面截图验收。
+- DebugPanel.tsx 改用 Rain UI Checkbox，rain.css 移除上一轮 UICheckbox 覆盖。npm run build 通过。
+- ConversationThread.tsx 保持事件原始顺序，过滤仅含 Quick ephemeral_react 标记的思考块。npm run build 通过。
+- ConversationPage.tsx 已选对话时不再触发新会话预热。npm run build 通过。
+- lib.rs 将常规模型目录探测放进隔离的 ACP 进程并缓存结果。cargo check 通过。未在本机 DeepSeek Harness 实测设置页往返。
+- rain.css 为 Rain UI Checkbox 未勾选态补上边框，保留组件原生勾选配色。npm run build、git diff --check 通过。
+- ConversationThread.tsx 恢复显示引擎传来的完整思考块，保持事件顺序。npm run build、git diff --check 通过。ACP 源码已核对回合内工具更新与回合结束后的消费限制，尚未实测 Harness 子任务。
+- lib.rs 延长 ACP 事件接收至回合结束后，下一轮接管订阅。保留后台工具调用关联，收到进度和结果时不重开主回合，并按正文、思考和工具事件的接收顺序分块。cargo check 通过。
+- acp-core/src/map.rs 保留仅含状态的 ACP 工具进度及补充入参。cargo check 和 git diff --check 通过。
+- 核对本机 Harness 0.2.2-rc.5 的 dsh-acp Bridge，reasoning 块逐字转发，父会话工具调用及结果通过 ACP 输出，子会话内部事件未在父会话订阅中转发。
+- cargo test --manifest-path src-tauri/Cargo.toml --lib 通过 24 项，包含后台工具回合结束后更新和思考原文顺序回归检查。尚未用真实 Harness 子任务做端到端验收。
+
+## DeepSeek Harness 接入审计
+
+- 已有：智能体检测和安装，模型分组及刷新，思考强度，ACP 发送、恢复、停止、工具状态、一次性授权，已知调用在主回合结束后的更新，整体上下文用量。
+- 本轮：manager.rs 按握手能力发送 session/close。lib.rs 阻止权限切换重启有后台工具运行的 DSH 进程，并把仍运行的后台工具关联到原消息。ConversationThread.tsx、ResponseStream.tsx、execution-layout.css、types.ts 显示后台运行计数，保留思考原文的换行和格式字符。
+- 首要缺口：Harness 同源实时片段、子会话目录与完整历史、后台任务目录及独立取消、断线后的事件补齐。ACP v1 没有这些完整数据。Dsh 0.2.2-rc.5 的 acp 默认配置不启动 Web 会话控制器，web 配置有控制器与 Gateway。sdk 默认配置有 JSON-RPC 服务，已实测 initialize 返回 deepseek-harness-sdk-runtime，shutdown 正常退出。握手成功不代表可以跨进程订阅现有 ACP 会话。
+- 下一步：用单一 Harness 实例验证父会话创建、session.follow()、子会话目录和后台控制，同时记录同轮 ACP 与原生日志事件。按会话 ID 和日志序号合并及恢复。若单 Host 双入口无法获得支持，评估以原生 Host 为新 DeepSeek 会话的唯一所有者，保留已有 ACP 会话恢复路径。其他引擎单独迁移 ACP v2 状态与子会话路由。
+- 其他缺口：客户端未接 Harness session/list 导入、原生历史分页/分叉/归档，ACP 会话建立与恢复仍传空 MCP 清单，发送入口只有文本，未接图片或资源引用。引擎命令目录已解析但未显示，计划和压缩事件缺独立界面。上下文只有总量，无可靠的逐类用量或成本。权限档目前仍是进程级切换，缺每会话切换、后台权限交互和独立任务取消。
+- 协议参考：[Harness ACP](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)、[Harness 会话控制器](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/api/session-controller/README.md)、[Harness SDK](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/protocol/README.md)、[ACP v2 迁移](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/docs/protocol/v2/migration.mdx)。
+- 验证：npm run build 通过，cargo test --manifest-path src-tauri/Cargo.toml --lib 通过 24 项。临时 DSH_HOME 中实际执行 ACP initialize、session/new、session/close 均成功，进程正常退出；原生 SDK initialize 与 shutdown 也成功。尚未实测 Web Gateway 对同一活动 ACP 会话的 follow，未发送真实子任务。
+- dsh-observer.mjs 注册 Harness 同进程事件插件，保留实时思考、原生会话事件和子会话关系。真实 codeArts-ds 回合产生 12 条原生思考增量、1 个子会话、2 次工具调用和对应结果。默认路由真实测试返回 Insufficient Balance。
+- dsh_observer.rs、agent.rs、lib.rs 接入 FirstLight 自有启动补丁、逐页事件读取和父子访问校验、后台任务与子智能体停止，以及原生后台活动期间的权限重启保护。隔离 Harness 的原生任务测试成功读到进度与输出，并独立停止为 killed。
+- ConversationPage.tsx、DshActivity.tsx、types.ts 接入原生记录、子会话和后台任务列表，npm run build 通过。design.md 更新原生记录约定，git diff --check 通过。
+- 原生验收：真实 codeArts-ds 子智能体成功执行，再次运行时独立发出停止请求，子会话报告 aborted，父回合仍报告 end_turn。真实 Harness Jobs 注册测试输出和进度后停止为 killed。Rust 单测 25 项通过，包含分页完整行与父子访问边界。前端构建和 Node 语法检查通过；桌面窗口已枚举确认开发版，未在桌面中再发真实请求。
+- 思考路由实测：advanced 完成一次只读 Markdown 文件名查询，ACP 未发送 agent_thought_chunk，Harness 原生通道也没有 reasoning 增量或提交的 reasoning 块。本轮未复现 Quick 标记。现有 desktop overlay 的 advanced 未声明 reasoningEfforts；codeArts-ds 有低至最高档声明，真实回合抓取到父子详细思考。未修改路由配置。
+- DshActivity.tsx 删除主对话底部重复的 Harness 原生历史卡，保留子会话和后台任务。npm run build 通过。
+- TurnDiffRollup.tsx 和 execution-layout.css 给过程内编辑列表加 file-diff 图标并对齐思考和工具行，文件名对齐标题，增删统计靠右。npm run build 与 git diff --check 通过。
+- 对照 Android-Toolkit processSegments.ts、AgentActivityTimeline.tsx 与 turn/body/parallel.rs。界面按可见正文断开过程，后端独立管理工具调度、受限并发和结果顺序。FirstLight 继续消费 ACP 引擎事件。
+- design.md 记录编辑列表和原生事件展示。CUA 读取开发窗口 1449714 的已编辑节点，窗口最小化，未做视觉验收。
+- TurnDiffRollup.tsx 将执行过程内编辑列表改为每个文件一行，编辑图标、标签、文件名与增删统计共用一行。npm run build 通过。
+- execution-layout.css 使用内容宽度并在窄栏省略文件名，design.md 记录同行规则。npm run build、git diff --check 通过。
+- 桌面 CUA 读取确认执行过程的列表项为「已编辑 note2.md+19−0」，桌面截图未取得。
+- TurnDiffRollup.tsx 仅保留行内文件名作为点击入口，其他内容在同一行。npm run build 通过。
+- execution-layout.css 为行内文件名加下划线和键盘焦点，移除行背景。npm run build、git diff --check 通过。
+- execution-layout.css 降低行内文件名亮度，改为淡色 1px 点状下划线，悬停与选中只轻微提亮。npm run build 与 git diff --check 通过。
+- DshActivity.tsx 分离根会话数据读取和子智能体详情，下移的子智能体列表移除，查看子会话时显示状态、当前工具、思考和消息。npm run build 通过。
+- DshChildPicker.tsx 和 ConversationHeader.tsx 添加顶栏 Popover、运行状态和父子面包屑。npm run build 通过。
+- ConversationPage.tsx 将点击子智能体接入独立查看页，返回可恢复父对话。conversation.css、design.md 定义中央入口和列表布局。npm run build、git diff --check 通过。
+- CUA 开发版窗口 1449714 验证「2 个子智能体」入口、名单中的写一首短诗空闲状态、切入后的子会话回复、点击父标题返回。未进行鼠标悬停实测。
+- ConversationThread.tsx 的会话参数收窄为消息渲染所需字段，供子会话复用。git diff --check 通过。
+- DshActivity.tsx 把子会话原生任务、思考、工具和回复转换为通用消息，保留后台任务。git diff --check 通过。
+- Composer.tsx 支持同款只读输入框与发送键说明。git diff --check 通过。
+- ConversationPage.tsx 将子智能体接到共享消息流、输入区和独立停止操作。git diff --check 通过。
+- conversation.css 移除子会话专用卡片布局和隐藏输入框的规则，沿用主对话间距。git diff --check 通过。
+- design.md 记录子会话复用主对话消息流和输入区的规则。git diff --check 通过。
+- ConversationPage.tsx 为子会话接入同款回到最新消息按钮，独立记录父子滚动状态。git diff --check 通过。
+- conversation.css 保留子智能体原生回复中的单个换行，避免诗句被合并。git diff --check 通过。
+- 子会话同款布局验收：npm run build 通过，npm test 18/18，git diff --check 通过。CUA 开发版窗口 1449714 实测子会话消息气泡、执行过程、原有四行回复和底部只读输入框，点击父标题后显示主对话输入框。
+- WorkspaceSidebar.tsx 改用删除项目与垃圾桶图标。git diff --check 通过。
+- RemoveWorkspaceItemDialog.tsx 使用删除标题和红色确认按钮，说明项目入口移除后的保留范围。git diff --check 通过。
+- lib.rs 记录消息结束时间与回合结算时间，覆盖正常完成、失败、取消和关闭。git diff --check 通过。
+- dsh-observer.mjs 为新提交的现场事件记录接收时刻，node --check 通过。
+- DshActivity.tsx 为子会话消息使用新事件时间，保留无时间戳旧记录。git diff --check 通过。
+- types.ts 接入可选的回合完成时间。git diff --check 通过。
+- ConversationHeader.tsx 将子智能体停止入口放进顶栏；Composer.tsx 移除只读输入分支。
+- effects.ts、TurnElapsed.tsx、effects.test.mts 实现秒、分秒、时分秒的回合计时，单元测试 4/4。
+- ConversationPage.tsx 移除子会话输入栏和预留高度，接入主对话耗时与子会话顶栏停止按钮。git diff --check 通过。
+- conversation.css 对齐输入框上方的计时和运行提示。git diff --check 通过。
+- ConversationThread.tsx、TurnDiffRollup.tsx、conversation.css 在复制右侧显示逐条消息完成时刻，文件卡下沿用同一时间规则。git diff --check 通过。
+- design.md 记录消息结束时间、回合计时及子会话无输入栏布局。git diff --check 通过。
+- lib.rs 增加消息块结束时刻与回合时钟冻结的回归用例。git diff --check 通过。
+- DshActivity.tsx 合并快照与实时事件时保留后到的时间戳。git diff --check 通过。
+- 最终验证：npm run build 通过，npm test 19/19，cargo test --manifest-path src-tauri/Cargo.toml --lib 26/26，git diff --check 通过。CUA 开发版窗口 853034 实测删除项目菜单、红色确认按钮（取消退出）和无输入框的子会话；计时通过前后端单元用例验证。
+- RemoveWorkspaceItemDialog.tsx 统一删除对话和删除项目弹窗的按钮组合，两个动作使用相同尺寸、宽度和对齐。git diff --check 通过。
+- 删除确认弹窗恢复取消按钮原有描边，保持共用尺寸。CUA 窗口 853034 验证按钮同行对齐并取消退出；git diff --check 通过。
+- ConversationPage.tsx 为项目删除和对话删除补充全局 Sonner 提示，对话失败附带原因。
+- rain.css 和 design.md 对照 AndroidToolkit，使用语义状态图标配色与浮层底色。git diff --check 通过。
+- npm run build 通过、npm test 19/19。CUA 开发版窗口 853034 添加并删除临时项目，在右下角检测到 Sonner「项目已删除」。
+- App.tsx 将全局 Sonner 移到标题栏下方居中；rain.css 使用自适应内容宽度的胶囊；design.md 更新位置和形态。git diff --check 通过。
+- npm run build 通过。CUA 窗口 853034 删除临时项目，截图确认「项目已删除」为标题栏下方居中的胶囊，宽度随内容收缩。
+- AGENTS.md 与 design.md 写入顶部胶囊和右下角更新列表规则。
+- app_updates.rs、lib.rs 接入 FirstLight 正式发行版检查和官方发行页入口，agent_packages.rs 复用版本比较。git diff --check 通过。
+- StartupUpdates.tsx 新增启动检查与右下角更新列表，限制智能体检测并发，按应用和目录顺序显示。
+- App.tsx、SettingsPage.tsx 接入更新提示的智能体设置入口。git diff --check 通过。
+- StartupUpdates.tsx 使用 Rain UI 已有 close 图标，修复类型检查。git diff --check 通过。
+- npm run build 通过，npm test 19/19，cargo test --manifest-path src-tauri/Cargo.toml --lib 26/26。CUA 开发版窗口 141478 验证启动后在右下角按顺序列出 5 个真实智能体更新，点击查看跳转到智能体设置。GitHub 正式发行版接口返回 404，当前无法实测应用更新条目。
+- AGENTS.md、design.md 添加事件界面必须有 Debug 预览的规则；types.ts、ConversationPage.tsx 接入同款 AI 询问示例，真实询问与授权优先。git diff --check 通过。
+- StartupUpdates.tsx、App.tsx 让 Debug 复用更新面板和删除确认组件，模拟动作不访问发行页、更新或删除记录。git diff --check 通过。
+- DebugPanel.tsx、DesktopChrome.tsx 增加提示、更新、删除确认和 AI 询问入口，触发后收起 Debug 并保留自检功能。git diff --check 通过。
+- StartupUpdates.tsx、desktop.css 防止更新面板遮挡待回答或授权卡。App.tsx 切到版本预览时结束模拟询问。git diff --check 通过。
+- 最终验证：npm run build 通过，npm test 19/19，git diff --check 通过。CUA 开发版窗口 141478 验证 Debug 的 AI 询问单选、多选、提交与拒绝，顶部成功胶囊，右下角应用与智能体更新预览，以及删除项目确认；询问显示时更新面板已避让。真实引擎询问路径按 ACP 源码核对，本轮未向实际引擎发送请求。
+- InquiryPrompt.tsx 使用 Rain UI RadioGroup、RadioGroupItem 和 UICheckbox，保留提交条件与多选上限。git diff --check 通过。
+- rain.css、App.tsx、execution-process.css 让浮层和通知共用输入区底色。App.tsx、SettingsPage.tsx 移除跳到设置的更新入口。git diff --check 通过。
+- StartupUpdates.tsx 新增每行更新动作、最小化和可重开的右下角入口。智能体复用安装通道，Debug 更新只演示提示。git diff --check 通过。
+- AGENTS.md、design.md 记录统一浮层颜色、Rain UI 询问控件、逐项更新和右下角入口。StartupUpdates.tsx 为 FirstLight 更新按钮提供独立无障碍名称。git diff --check 通过。
+- 最终验证：npm run build 通过、npm test 19/19、git diff --check 通过。CUA 开发版窗口 141478 验证更新面板与输入框一致的底色、逐项更新按钮、最小化及右下角重开、模拟更新提示，以及 Rain UI 单选与多选后提交。未安装任何实际更新。
+- InquiryPrompt.tsx 改为逐题作答，单选使用无圆点的 Rain UI 按钮并自动推进，多选复用 Debug 的 Checkbox。git diff --check 通过。
+- StartupUpdates.tsx 在更新行左侧显示真实阶段或模拟百分比，右侧提供暂停与继续。真实暂停仅在安装启动前生效，安装开始后保留状态和原因。git diff --check 通过。
+- App.tsx、DebugPanel.tsx 把「更新进度」接入右下角面板；desktop.css 定义进度条；design.md 记录询问选择方式、Checkbox 和更新暂停规则。git diff --check 通过。
+- StartupUpdates.tsx 修复 TypeScript 对异步更新任务引用的过度收窄。git diff --check 通过。
+
+## 提交前总验证（2026-12-04）
+
+- 收工前跑全套：`npm run build` 通过（tsc --noEmit + vite build）；`npm test` 19/19；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 26/26；`cargo test --manifest-path crates/Cargo.toml` 34 + 6 + 9 全过；`git diff --check` 无空白错误。
+- 首次跑 crates 单测时 `resolve_launch_wraps_cmd_shim` 失败，报 `ProgramMissing`。查下来不是产品代码问题：它和 `resolve_launch_keeps_explicit_program_direct` 共用 `%TEMP%\acp-core-profile-<pid>`，并行跑时后者先 `remove_dir_all` 把前者刚写好的 `.cmd` 删掉了。两个用例改成 `-shim-` / `-direct-` 各自一个目录，连跑 3 次全过。
+- 本轮改动同一批提交，未单独打标签。

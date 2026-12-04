@@ -1,7 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AppIcon, Button, ContextUsageRing, Tooltip } from "rain-ui";
+import { toast } from "sonner";
 import {
+  answerInquiry,
   answerPermission,
   cancelTurn,
   deleteConversation,
@@ -17,23 +20,40 @@ import {
 import { Composer } from "./Composer";
 import { ConversationHeader } from "./ConversationHeader";
 import { ConversationEmptyState, ConversationThread } from "./ConversationThread";
+import { DshActivity, dshChildMessages, dshChildName, dshChildStatus, useDshActivity, type DshChild } from "./DshActivity";
+import { FilePreviewResizeHandle } from "./FilePreviewResizeHandle";
+import { FilePreviewPane } from "./FilePreviewPane";
 import { isTurnRunning, visibleOrb } from "./effects";
 import { rememberedChoices, rememberChoice } from "./enginePrefs";
+import type { FileChange } from "./turnEdits";
 import { NewSessionDialog } from "./NewSessionDialog";
+import { InquiryPrompt } from "./InquiryPrompt";
 import { PermissionPrompt } from "./PermissionPrompt";
 import { AgentPicker, ModePicker, ModelPicker } from "./pickers";
 import { WorkspaceSidebar, workspaceName } from "./sidebar/WorkspaceSidebar";
 import { RemoveWorkspaceItemDialog } from "./RemoveWorkspaceItemDialog";
 import { StatusPill } from "./StatusPill";
+import { TurnElapsed } from "./TurnElapsed";
 import { chatEngines, subscribeAgentModes } from "../settings/agentMode";
-import type { Permission, Session, Snapshot } from "./types";
+import type { Inquiry, Permission, PromptPreview, Session, Snapshot } from "./types";
 import "./conversation.css";
 
 /** 侧栏的「项目」是用户自己打开的目录，跟会话无关，所以自己存一份。 */
 const PROJECTS_KEY = "firstlight.opened-projects";
 const COMPOSER_WIDTH_KEY = "firstlight.composer-width";
+const PREVIEW_WIDTH_KEY = "firstlight.preview-width";
 const DEFAULT_READING_WIDTH = 640;
 const MAX_WIDTH_SIDE_GAP = 100;
+
+function loadPreviewWidth(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(PREVIEW_WIDTH_KEY));
+    if (Number.isFinite(raw)) return Math.min(1600, Math.max(280, raw));
+  } catch {
+    // 读不到预览宽度时用默认。
+  }
+  return 480;
+}
 
 function loadComposerWidth(): number {
   try {
@@ -71,11 +91,26 @@ const permissionExample: Permission = {
   detail: "模拟读取当前项目目录",
 };
 
-export function ConversationPage({ active, preview, permissionPreview, onDismissPermissionPreview, selectedId, onSelect }: {
+const inquiryExample: Inquiry = {
+  id: "debug-inquiry",
+  message: "请选择文档的生成方式和需要包含的内容。",
+  fields: [
+    { id: "format", label: "输出方式", mode: "single", options: [
+      { value: "summary", label: "简要摘要" },
+      { value: "report", label: "完整报告" },
+    ] },
+    { id: "sections", label: "包含内容（至少选一项）", mode: "multiple", min: 1, options: [
+      { value: "examples", label: "示例" },
+      { value: "references", label: "参考资料" },
+    ] },
+  ],
+};
+
+export function ConversationPage({ active, preview, promptPreview, onDismissPromptPreview, selectedId, onSelect }: {
   active: boolean;
   preview: boolean;
-  permissionPreview: boolean;
-  onDismissPermissionPreview: () => void;
+  promptPreview: PromptPreview;
+  onDismissPromptPreview: () => void;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }) {
@@ -97,6 +132,9 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
   /** 目录行 `+` 选好的智能体与档位，等第一条消息发出去才真正建会话。 */
   const [pending, setPending] = useState<{ engineId: string; optionPrefs: Record<string, string> } | null>(null);
   const [newSessionProject, setNewSessionProject] = useState<string | null>(null);
+  const [openFile, setOpenFile] = useState<FileChange | null>(null);
+  const [previewVisible, setPreviewVisible] = useState(false);
+  const [previewWidth, setPreviewWidth] = useState(loadPreviewWidth);
   const [removal, setRemoval] = useState<
     { kind: "conversation"; id: string; name: string } |
     { kind: "project"; path: string; name: string } | null
@@ -123,6 +161,59 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
   }, []);
 
   const session = snapshot?.sessions.find((item) => item.id === selectedId) ?? null;
+  const permission = session?.permission;
+  const simulatedPrompt = !permission && !session?.inquiry ? promptPreview : null;
+  const dshFeed = useDshActivity(active && session?.dshSessionId ? session.id : undefined,
+    session?.connected ?? false, undefined, session?.dshSessionId);
+  const [childSelection, setChildSelection] = useState<{ sessionId: string; child: DshChild }>();
+  const selectedChild = !simulatedPrompt && childSelection && childSelection.sessionId === session?.id
+    ? dshFeed.activity.children.find((child) => child.id === childSelection.child.id) ?? childSelection.child
+    : undefined;
+  const selectedChildId = selectedChild?.id;
+  const childFeed = useDshActivity(active && selectedChildId ? session?.id : undefined,
+    session?.connected ?? false, selectedChildId, session?.dshSessionId);
+  const childMessages = useMemo(() => dshChildMessages(childFeed.activity), [childFeed.activity]);
+  const childStatus = childFeed.activity.turnStatus ?? selectedChild?.status;
+  const [stoppingChild, setStoppingChild] = useState<string>();
+  const childRunning = Boolean(session?.connected && childStatus === "running");
+  const childPhase = childRunning
+    ? stoppingChild === selectedChildId ? "cancelling" : childFeed.activity.activeTools.length ? "tool" : "composing"
+    : "idle";
+
+  useEffect(() => { setStoppingChild(undefined); }, [selectedChildId, childRunning, selectedChild?.error]);
+
+  async function stopChild() {
+    if (!session || !selectedChildId || !childRunning || stoppingChild === selectedChildId) return;
+    setStoppingChild(selectedChildId);
+    try {
+      await invoke("stop_dsh_child", { conversationId: session.id, childId: selectedChildId });
+    } catch (reason) {
+      setStoppingChild((current) => current === selectedChildId ? undefined : current);
+      toast.error("无法停止子智能体", { description: String(reason) });
+    }
+  }
+  const parentScroll = useRef<{ sessionId: string; top: number }>();
+  const childStick = useRef(false);
+  const [showChildLatest, setShowChildLatest] = useState(false);
+  useEffect(() => { setChildSelection(undefined); }, [session?.id, session?.dshSessionId]);
+  useEffect(() => {
+    if (selectedChildId) {
+      childStick.current = false;
+      setShowChildLatest(false);
+      scroller.current?.scrollTo({ top: 0 });
+    } else if (parentScroll.current) {
+      const saved = parentScroll.current;
+      parentScroll.current = undefined;
+      if (saved.sessionId === session?.id) scroller.current?.scrollTo({ top: saved.top });
+    }
+  }, [selectedChildId, session?.id]);
+
+  function selectDshChild(child: DshChild) {
+    if (!session) return;
+    if (!selectedChild) parentScroll.current = { sessionId: session.id, top: scroller.current?.scrollTop ?? 0 };
+    setChildSelection({ sessionId: session.id, child });
+  }
+  useEffect(() => { setOpenFile(null); }, [session?.id]);
   useEffect(() => {
     if (!active || !session || session.engineId !== "dsh" || refreshedDshSessions.current.has(session.id)) return;
     const conversationId = session.id;
@@ -132,8 +223,6 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
       setError(reason instanceof Error ? reason.message : String(reason));
     });
   }, [active, session?.id, session?.engineId]);
-  const permission = session?.permission;
-  const simulatedPermission = permissionPreview && !permission;
   const notice = session?.notice;
   const mode = session?.options.find((option) => option.kind === "mode");
   const model = session?.options.find((option) => option.kind === "model");
@@ -180,7 +269,7 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
 
   const engine = engines.find((item) => item.id === (session?.engineId ?? pending?.engineId ?? engineId));
   const prewarmEngineId = pending?.engineId ?? engineId;
-  const canPrewarm = active && engines.some((item) => item.id === prewarmEngineId && item.status === "ready");
+  const canPrewarm = active && !selectedId && engines.some((item) => item.id === prewarmEngineId && item.status === "ready");
   useEffect(() => {
     if (!canPrewarm) return;
     const timer = window.setTimeout(() => {
@@ -199,6 +288,14 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
       // 存储偏好不可用时仍可调整当前宽度。
     }
   }, [composerWidth]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(previewWidth));
+    } catch {
+      // 存不下就只用这一次的宽度。
+    }
+  }, [previewWidth]);
 
   useEffect(() => () => stopColumnDrag.current?.(), [active, session?.id]);
 
@@ -305,21 +402,15 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
     setRemoval(null);
     if (removal.kind === "project") {
       removeProject(removal.path);
+      toast.success("项目已删除");
       return;
     }
     try {
       setSnapshot(await deleteConversation(removal.id));
       if (selectedId === removal.id) onSelect(null);
+      toast.success("对话已删除");
     } catch (reason) {
-      setError(String(reason));
-    }
-  }
-
-  async function copyText(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch (reason) {
-      setError(String(reason));
+      toast.error("删除对话失败", { description: String(reason) });
     }
   }
 
@@ -390,41 +481,58 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
   function onScroll() {
     const element = scroller.current;
     if (!element) return;
-    stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+    const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+    if (selectedChildId) {
+      childStick.current = nearBottom;
+      setShowChildLatest(!nearBottom);
+      return;
+    }
+    stick.current = nearBottom;
     setShowLatest(!stick.current);
   }
 
   useEffect(() => {
-    if (!active || !stick.current) return;
+    if (!active || selectedChildId || !stick.current) return;
     const element = scroller.current;
     if (!element) return;
     element.scrollTop = element.scrollHeight;
-  }, [active, session?.messages, session?.phase, session?.permission, orb]);
+  }, [active, selectedChildId, session?.messages, session?.phase, session?.permission, orb]);
 
   useEffect(() => {
     const scroll = scroller.current;
     const column = readingColumn.current;
     const composer = composerDock.current;
     const frame = scroll?.parentElement;
-    if (!active || !scroll || !column || !composer || !frame) return;
+    if (!active || !scroll || !column || !frame) return;
     const syncLayout = () => {
-      const offset = Math.max(148, composer.offsetHeight + 42) + "px";
+      const offset = (composer ? Math.max(148, composer.offsetHeight + 42) : 24) + "px";
       if (frame.style.getPropertyValue("--composer-clearance") !== offset) {
         frame.style.setProperty("--composer-clearance", offset);
       }
-      if (stick.current) scroll.scrollTop = scroll.scrollHeight;
+      const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+      if (selectedChildId) {
+        if (childStick.current) scroll.scrollTop = scroll.scrollHeight;
+        setShowChildLatest(!childStick.current && !nearBottom);
+      } else if (stick.current) {
+        scroll.scrollTop = scroll.scrollHeight;
+      }
     };
     const observer = new ResizeObserver(syncLayout);
     observer.observe(scroll);
     observer.observe(column);
-    observer.observe(composer);
+    if (composer) observer.observe(composer);
     syncLayout();
     return () => observer.disconnect();
-  }, [active]);
+  }, [active, selectedChildId]);
 
   function jumpToLatest() {
-    stick.current = true;
-    setShowLatest(false);
+    if (selectedChildId) {
+      childStick.current = true;
+      setShowChildLatest(false);
+    } else {
+      stick.current = true;
+      setShowLatest(false);
+    }
     if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   }
 
@@ -482,10 +590,15 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
           openConversation(null);
         }}
       />
-      <div className="workspace-conversation">
+      <div className="workspace-conversation"
+        data-preview={previewVisible ? "open" : undefined}
+        style={{ "--file-preview-width": `min(${previewWidth}px, 72%, calc(100% - 280px))` } as CSSProperties}>
         <ConversationHeader session={session} sidebarExpanded={showSidebar}
           onToggleSidebar={() => setShowSidebar((shown) => !shown)}
-          onCopy={(text) => void copyText(text)} onDelete={requestSessionRemoval} busy={controlsDisabled} />
+          childrenAgents={dshFeed.activity.children} selectedChild={selectedChild}
+          onSelectChild={selectDshChild} onReturnToConversation={() => setChildSelection(undefined)}
+          onStopChild={childRunning ? () => void stopChild() : undefined} childStopping={childPhase === "cancelling"}
+          previewVisible={previewVisible} onTogglePreview={() => setPreviewVisible((visible) => !visible)} />
         <div className="workspace-frame" data-resizing={resizing || undefined}
           style={{ "--reading-width-preference": `${composerWidth}px` } as CSSProperties}>
           {session && (
@@ -499,16 +612,29 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
               })}
             </div>
           )}
-        <div ref={scroller} onScroll={onScroll} className="workspace-thread">
+        <div ref={scroller} onScroll={onScroll} className="workspace-thread" data-child-session={Boolean(selectedChild) || undefined}>
           <div ref={readingColumn} className="workspace-column">
-            {session ? (
-              <ConversationThread key={session.id} session={session} />
+            {session && selectedChild ? (
+              <>
+                <ConversationThread key={selectedChild.id} session={{ messages: childMessages, phase: childPhase }}
+                  activePath={openFile?.path ?? null} onOpenFile={(file) => { setOpenFile(file); setPreviewVisible(true); }} />
+                <DshActivity key={selectedChild.id} conversationId={session.id}
+                  connected={session.connected} childId={selectedChild.id} feed={childFeed} />
+                {selectedChild.error && <p className="composer-note" role="alert">{selectedChild.error}</p>}
+                {childFeed.activity.children.map((nested) => <Button key={nested.id} variant="ghost" size="sm"
+                  onClick={() => selectDshChild(nested)}>{dshChildName(nested)} · {dshChildStatus(nested, session.connected)}</Button>)}
+              </>
+            ) : session ? (
+              <ConversationThread key={session.id} session={session} activePath={openFile?.path ?? null}
+                onOpenFile={(file) => { setOpenFile(file); setPreviewVisible(true); }} />
             ) : <ConversationEmptyState />}
-            {error ? <p className="composer-note" role="alert">{error}</p> : null}
-            {notice && !/^已(?:拒绝)?授权：/.test(notice) ? <p className="composer-note" role="status">{notice}</p> : null}
+            {active && !selectedChild && session?.dshSessionId && <DshActivity key={session.dshSessionId}
+              conversationId={session.id} connected={session.connected} feed={dshFeed} />}
+            {!selectedChild && error ? <p className="composer-note" role="alert">{error}</p> : null}
+            {!selectedChild && notice && !/^已(?:拒绝)?授权：/.test(notice) ? <p className="composer-note" role="status">{notice}</p> : null}
           </div>
         </div>
-        {session && showLatest && (
+        {session && (selectedChild ? showChildLatest : showLatest) && (
           <div className="conversation-scroll-latest">
             <Tooltip asChild content="回到最新消息">
               <Button type="button" variant="ghost" size="icon-sm" aria-label="回到最新消息"
@@ -516,29 +642,49 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
             </Tooltip>
           </div>
         )}
-        <div ref={composerDock} className="workspace-composer">
+        {!selectedChild && <div ref={composerDock} className="workspace-composer">
           <div className="workspace-composer-stack">
-            {orb && !permission && !simulatedPermission ? (
-              <div className="composer-activity">
+            <div className="composer-activity">
+              {orb && !permission && !session?.inquiry && !simulatedPrompt && (
                 <StatusPill state={orb} label={session?.phaseLabel || "运行中"} />
-              </div>
-            ) : null}
+              )}
+              {active && session?.startedAt != null && (session.turnId || session.turnCompletedAt != null) && (
+                <TurnElapsed key={session.startedAt} start={session.startedAt} end={session.turnCompletedAt} />
+              )}
+            </div>
             <Composer
               value={draft}
               placeholder={session ? "继续问" : "写一条消息"}
-              canSend={canSend && !simulatedPermission}
-              phase={simulatedPermission ? "waiting_permission" : session?.phase}
+              canSend={canSend && !simulatedPrompt}
+              phase={simulatedPrompt ? "waiting_permission" : session?.phase}
               onChange={setDraft}
               onPick={() => void pickWorkspace()}
               allowPick={!session}
               onSend={() => void send()}
               onStop={() => void stop()}
-              permissionPrompt={permission ? (
+              permissionPrompt={session?.inquiry ? (
+                <InquiryPrompt key={`${session.id}:${session.inquiry.id}`} inquiry={session.inquiry}
+                  onAnswer={async (content) => {
+                    if (!session.turnId) return;
+                    await answerInquiry({
+                      conversationId: session.id,
+                      turnId: session.turnId,
+                      inquiryId: session.inquiry!.id,
+                      content,
+                    });
+                  }} />
+              ) : permission ? (
                 <PermissionPrompt key={`${session?.id}:${permission.id}`}
                   permission={permission} onAnswer={respondToPermission} />
-              ) : simulatedPermission ? (
+              ) : simulatedPrompt === "inquiry" ? (
+                <InquiryPrompt key={inquiryExample.id} inquiry={inquiryExample}
+                  onAnswer={async (content) => {
+                    onDismissPromptPreview();
+                    if (content) toast.success("已提交模拟回答");
+                  }} />
+              ) : simulatedPrompt === "permission" ? (
                 <PermissionPrompt key={permissionExample.id} permission={permissionExample}
-                  onAnswer={async () => onDismissPermissionPreview()} />
+                  onAnswer={async () => onDismissPromptPreview()} />
               ) : null}
               leading={
                 session ? (
@@ -557,7 +703,7 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
                 session ? (
                   <>
                     <ContextUsageRing tokens={session.contextUsage?.used} capacity={session.contextUsage?.capacity}
-                      className="size-6 shrink-0 px-0 [&>span:last-child]:hidden [&>span:first-child]:size-5 [&>span:first-child>svg]:!size-5" />
+                      className="prompt-context-control size-6 shrink-0 px-0 [&>span:last-child]:hidden [&>span:first-child]:size-5 [&>span:first-child>svg]:!size-5" />
                     <ModelPicker
                       engineId={session.engineId}
                       model={model}
@@ -580,8 +726,18 @@ export function ConversationPage({ active, preview, permissionPreview, onDismiss
               }
             />
           </div>
+        </div>}
         </div>
-        </div>
+        {session && openFile ? (
+          <FilePreviewPane workspace={session.workspace} file={openFile} visible={previewVisible}
+            onClose={() => { setOpenFile(null); setPreviewVisible(false); }}
+            onOpen={(file) => { setOpenFile(file); setPreviewVisible(true); }} onWidth={setPreviewWidth} />
+        ) : (
+          <aside className={`file-preview-pane${previewVisible ? "" : " is-hidden"}`} aria-label="文件预览">
+            <FilePreviewResizeHandle onWidth={setPreviewWidth} />
+            <div className="file-preview-empty">无内容</div>
+          </aside>
+        )}
       </div>
     </div>
   );

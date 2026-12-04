@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import {
   AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Popover, PopoverContent, PopoverTrigger, Tooltip,
@@ -22,9 +22,10 @@ type NavigationProps = {
 
 export function DesktopMenu({ surface, onNavigate, onNew, debug }: NavigationProps & {
   onNew: () => void;
-  debug: ComponentProps<typeof DebugPanel>;
+  debug: Omit<ComponentProps<typeof DebugPanel>, "onClose">;
 }) {
   const desktop = isTauri();
+  const [debugOpen, setDebugOpen] = useState(false);
   const windowActions = [
     { label: "最小化", icon: "minus", run: () => getCurrentWindow().minimize() },
     { label: "最大化或还原", icon: "square", run: () => getCurrentWindow().toggleMaximize() },
@@ -55,7 +56,7 @@ export function DesktopMenu({ surface, onNavigate, onNew, debug }: NavigationPro
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="desktop-drag-region" data-tauri-drag-region />
-      <Popover>
+      <Popover open={debugOpen} onOpenChange={setDebugOpen}>
         <Tooltip asChild content="Debug">
         <PopoverTrigger asChild>
           <Button
@@ -67,8 +68,9 @@ export function DesktopMenu({ surface, onNavigate, onNew, debug }: NavigationPro
           />
         </PopoverTrigger>
         </Tooltip>
-        <PopoverContent align="end" sideOffset={8} className="w-80 p-2" aria-label="组件调试">
-          <DebugPanel {...debug} />
+        <PopoverContent align="end" sideOffset={8}
+          className="max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto p-2" aria-label="组件调试">
+          <DebugPanel {...debug} onClose={() => setDebugOpen(false)} />
         </PopoverContent>
       </Popover>
       <div className="desktop-window-actions">

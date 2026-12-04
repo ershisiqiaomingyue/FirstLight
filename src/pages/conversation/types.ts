@@ -66,6 +66,30 @@ export interface Option {
   choices: Choice[];
 }
 
+export interface InquiryOption {
+  value: string;
+  label: string;
+  detail?: string | null;
+}
+
+export interface InquiryField {
+  id: string;
+  label: string;
+  detail?: string | null;
+  mode: "single" | "multiple" | "boolean";
+  min?: number;
+  max?: number | null;
+  options: InquiryOption[];
+}
+
+export interface Inquiry {
+  id: string;
+  message: string;
+  fields: InquiryField[];
+}
+
+export type PromptPreview = "permission" | "inquiry" | null;
+
 export interface Session {
   id: string;
   title: string;
@@ -79,11 +103,15 @@ export interface Session {
   phaseLabel: string;
   turnId: string | null;
   startedAt: number | null;
+  turnCompletedAt?: number | null;
   permission: Permission | null;
+  inquiry: Inquiry | null;
   notice: string | null;
   contextUsage: { used: number; capacity: number | null } | null;
   /** 引擎进程已经连着（`session/new` 走完了），选项才可信。 */
   connected: boolean;
+  dshSessionId?: string | null;
+  backgroundToolMessageIds?: string[];
   options: Option[];
 }
 

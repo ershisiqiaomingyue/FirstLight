@@ -174,6 +174,8 @@ fn event_label(event: &AcpSessionEvent) -> String {    match event {
         AcpSessionEvent::Commands(list) => format!("commands({})", list.len()),
         AcpSessionEvent::PermissionDecided { title, allowed } => format!("permission({title}, {allowed})"),
         AcpSessionEvent::PermissionAsked { title, .. } => format!("permissionAsked({title})"),
+        AcpSessionEvent::InquiryAsked { request_id, .. } => format!("inquiry({request_id})"),
+        AcpSessionEvent::InquiryFinished { request_id } => format!("inquiryFinished({request_id})"),
         AcpSessionEvent::PromptFinished(result) => format!("finished({result:?})"),
         AcpSessionEvent::Usage(_) => "usage".to_string(),
         AcpSessionEvent::Closed { reason } => format!("closed({reason})"),

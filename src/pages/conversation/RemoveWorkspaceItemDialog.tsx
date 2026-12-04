@@ -7,7 +7,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Button,
   buttonVariants,
 } from "rain-ui";
 
@@ -19,29 +18,28 @@ export function RemoveWorkspaceItemDialog({ prompt, onCancel, onConfirm }: {
   onConfirm: () => void;
 }) {
   const deleting = prompt?.kind === "conversation";
-  const action = deleting ? "删除对话" : "移出侧栏";
 
   return (
     <AlertDialog open={prompt !== null} onOpenChange={(open) => { if (!open) onCancel(); }}>
       {prompt && (
         <AlertDialogContent className="bg-popover sm:max-w-[400px]">
           <AlertDialogHeader>
-            <AlertDialogTitle>{deleting ? "删除对话？" : "移出项目？"}</AlertDialogTitle>
+            <AlertDialogTitle>{deleting ? "删除对话？" : "删除项目？"}</AlertDialogTitle>
             <AlertDialogDescription className="break-words">
               {deleting
                 ? `「${prompt.name}」的对话记录将被删除，无法撤销。`
-                : `「${prompt.name}」将从侧栏隐藏。重新打开该目录即可找回项目和对话。`}
+                : `将从 FirstLight 删除「${prompt.name}」的项目入口。目录和对话记录会保留，重新打开目录即可恢复入口。`}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel asChild>
-              <Button variant="ghost" size="sm">取消</Button>
+          <AlertDialogFooter className="flex-row items-center justify-end [&>button]:w-14">
+            <AlertDialogCancel className={buttonVariants({ variant: "ghost", size: "sm", className: "border-input shadow-none" })}>
+              取消
             </AlertDialogCancel>
             <AlertDialogAction
-              className={buttonVariants({ variant: deleting ? "destructive" : "secondary", size: "sm" })}
+              className={buttonVariants({ variant: "destructive", size: "sm" })}
               onClick={onConfirm}
             >
-              {action}
+              删除
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

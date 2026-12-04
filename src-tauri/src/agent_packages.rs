@@ -86,7 +86,7 @@ fn version_parts(version: &str) -> Option<Vec<u64>> {
     Some(parts)
 }
 
-fn has_update(local: &str, remote: &str) -> bool {
+pub(crate) fn has_update(local: &str, remote: &str) -> bool {
     match (version_parts(local), version_parts(remote)) {
         (Some(local_parts), Some(remote_parts)) => {
             remote_parts > local_parts

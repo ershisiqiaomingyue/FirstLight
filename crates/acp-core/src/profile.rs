@@ -661,7 +661,7 @@ mod tests {
 
     #[test]
     fn resolve_launch_keeps_explicit_program_direct() {
-        let dir = std::env::temp_dir().join(format!("acp-core-profile-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("acp-core-profile-direct-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // `.exe` 在 Windows 上属于 PATHEXT,在 Unix 上任意可读文件即可。
         let binary = dir.join("some-acp-agent.exe");
@@ -677,7 +677,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn resolve_launch_wraps_cmd_shim() {
-        let dir = std::env::temp_dir().join(format!("acp-core-profile-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("acp-core-profile-shim-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shim = dir.join("claude-code-acp.cmd");
         std::fs::write(&shim, "@echo off\r\n").unwrap();

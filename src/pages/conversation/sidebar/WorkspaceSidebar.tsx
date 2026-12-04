@@ -211,8 +211,8 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
             <summary onContextMenu={(event) => showMenu(event, [
               { label: "新建对话", icon: <AppIcon name="plus" size={15} />, onSelect: () => onNewSession(path) },
               ...(path === defaultWorkspace ? [] : [{
-                label: "移出侧栏",
-                icon: <AppIcon name="folder-output" size={15} />,
+                label: "删除项目",
+                icon: <AppIcon name="trash" size={15} />,
                 danger: true,
                 onSelect: () => onRemoveProject(path),
               }]),

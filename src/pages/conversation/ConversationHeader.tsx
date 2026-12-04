@@ -1,36 +1,53 @@
-import { AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Tooltip } from "rain-ui";
+import { AppIcon, Button, Tooltip } from "rain-ui";
 import type { Session } from "./types";
+import { dshChildName, type DshChild } from "./DshActivity";
+import { DshChildPicker } from "./DshChildPicker";
 
 const futureTools = [
-  ["plug", "MCP"],
-  ["bot", "子智能体"],
-  ["file-pen", "文件改动"],
   ["terminal", "终端"],
-  ["browser", "网页预览"],
-  ["smartphone", "真机面板"],
-  ["bug", "组件调试"],
-  ["info", "会话环境"],
 ] as const;
 
-export function ConversationHeader({ session, sidebarExpanded, onToggleSidebar, onCopy, onDelete, busy }: {
+export function ConversationHeader({ session, sidebarExpanded, onToggleSidebar, previewVisible, onTogglePreview,
+  childrenAgents = [], selectedChild, onSelectChild, onReturnToConversation, onStopChild, childStopping }: {
   session: Session | null;
   sidebarExpanded: boolean;
   onToggleSidebar: () => void;
-  onCopy: (text: string) => void;
-  onDelete: (session: Session) => void;
-  busy: boolean;
+  previewVisible: boolean;
+  onTogglePreview: () => void;
+  childrenAgents?: DshChild[];
+  selectedChild?: DshChild;
+  onSelectChild: (child: DshChild) => void;
+  onReturnToConversation: () => void;
+  onStopChild?: () => void;
+  childStopping?: boolean;
 }) {
   const title = session?.title || "新会话";
-  const toggleLabel = sidebarExpanded ? "收起对话侧栏" : "展开对话侧栏";
+  const sidebarLabel = sidebarExpanded ? "收起对话侧栏" : "展开对话侧栏";
+  const previewLabel = previewVisible ? "收起文件预览" : "展开文件预览";
   return (
     <header className="conversation-header">
-      <Tooltip asChild content={toggleLabel}>
+      <div className="conversation-header-heading">
+      <Tooltip asChild content={sidebarLabel}>
         <Button type="button" variant="ghost" size="icon-sm" className="conversation-sidebar-toggle"
-          aria-label={toggleLabel} aria-expanded={sidebarExpanded}
+          aria-label={sidebarLabel} aria-expanded={sidebarExpanded}
           aria-controls="conversation-sidebar" onClick={onToggleSidebar} icon={<AppIcon name="panel-left" size={15} />} />
       </Tooltip>
-      <Tooltip asChild content={title}><h1 className="conversation-title">{title}</h1></Tooltip>
+      {selectedChild ? (
+        <nav className="conversation-breadcrumb" aria-label="对话位置">
+          <button type="button" aria-label={`返回对话 ${title}`} onClick={onReturnToConversation}>{title}</button>
+          <span aria-hidden="true">/</span>
+          <h1 className="conversation-title" aria-current="page">{dshChildName(selectedChild)}</h1>
+        </nav>
+      ) : <h1 className="conversation-title">{title}</h1>}
+      </div>
+      {childrenAgents.length > 0 && <DshChildPicker key={session?.id}
+        children={childrenAgents} connected={session?.connected ?? false} selectedId={selectedChild?.id}
+        onSelect={onSelectChild} />}
       <div className="conversation-header-actions" role="group" aria-label="对话工具">
+        {onStopChild && <Tooltip asChild content={childStopping ? "正在停止子智能体" : "停止子智能体"}>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="停止子智能体"
+            disabled={childStopping} onClick={onStopChild} icon={<AppIcon name="square-fill" size={14} />} />
+        </Tooltip>}
         {futureTools.map(([icon, name]) => (
           <Tooltip asChild key={icon} content={name + "（暂未接入）"}>
             <span tabIndex={0} className="inline-flex [&>button]:pointer-events-none">
@@ -39,22 +56,11 @@ export function ConversationHeader({ session, sidebarExpanded, onToggleSidebar, 
             </span>
           </Tooltip>
         ))}
-        {session && (
-          <DropdownMenu>
-            <Tooltip asChild content="对话操作">
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" aria-label="对话操作" icon={<AppIcon name="more" />} />
-              </DropdownMenuTrigger>
-            </Tooltip>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => onCopy(session.title)}>复制标题</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onCopy(session.messages
-                .filter((message) => message.kind === "user" || message.kind === "assistant")
-                .map((message) => message.text).join("\n\n"))}>复制对话内容</DropdownMenuItem>
-              <DropdownMenuItem disabled={busy} onSelect={() => onDelete(session)}>删除对话</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+        <Tooltip asChild content={previewLabel}>
+          <Button type="button" variant="ghost" size="icon-sm" className="conversation-preview-toggle"
+            aria-label={previewLabel} aria-pressed={previewVisible} onClick={onTogglePreview}
+            icon={<AppIcon name="panel-left" className="is-right-panel-icon" size={15} />} />
+        </Tooltip>
       </div>
     </header>
   );

@@ -5,7 +5,7 @@
 //! 按 session 路由到各会话事件通道。连接前台 await 关闭信号,
 //! 保持进程长活,服务多会话(单连接多路复用,§5.2)。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -14,7 +14,9 @@ use std::time::Duration;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ClientCapabilities, ContentBlock, CreateElicitationRequest,
-    CreateElicitationResponse, ElicitationAction, InitializeRequest, InitializeResponse,
+    CreateElicitationResponse, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
+    ElicitationMode, ElicitationPropertySchema, ElicitationSchema, ElicitationScope,
+    InitializeRequest, InitializeResponse, MultiSelectItems,
     PermissionOptionId, PermissionOptionKind, ReadTextFileRequest, ReadTextFileResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionNotification, TextContent, WriteTextFileRequest,
@@ -54,6 +56,14 @@ pub enum AcpSessionEvent {
         /// `[{ optionId, name, kind }]` —— 引擎给的可选项原样透传。
         options: Vec<serde_json::Value>,
     },
+    /// 引擎用 elicitation 表单向用户提问。字段只保留单选、多选和是否。
+    InquiryAsked {
+        request_id: String,
+        message: String,
+        fields: Vec<serde_json::Value>,
+    },
+    /// 提问已经作答或超时，界面把弹层收掉。
+    InquiryFinished { request_id: String },
     /// 回合结束。`usage` 只在引擎厂商留了痕迹时才有(见 [`crate::usage`])。
     PromptFinished(Result<StopReasonKind, String>),
     /// 本回合用量(与 `agent-core::AgentUsage` 同形的 camelCase JSON)。
@@ -179,6 +189,8 @@ pub struct EngineShared {
     pub shutdown: CancellationToken,
     /// 挂起中的权限请求:request_id → 用户选择的通道。
     pending_permissions: RwLock<HashMap<String, oneshot::Sender<String>>>,
+    /// 挂起中的提问:request_id → 用户提交的表单；`None` 表示拒绝。
+    pending_inquiries: RwLock<HashMap<String, oneshot::Sender<Option<serde_json::Value>>>>,
     /// request_id 的序号(引擎级,够用且不重复)。
     permission_seq: AtomicU64,
 }
@@ -191,6 +203,7 @@ impl EngineShared {
             connection: RwLock::new(None),
             shutdown: CancellationToken::new(),
             pending_permissions: RwLock::new(HashMap::new()),
+            pending_inquiries: RwLock::new(HashMap::new()),
             permission_seq: AtomicU64::new(0),
         })
     }
@@ -205,6 +218,64 @@ impl EngineShared {
             Some(sender) => sender.send(option_id.to_string()).is_ok(),
             None => false,
         }
+    }
+
+    /// 用户回答引擎的提问。`content` 为 `None` 表示拒绝。
+    pub async fn respond_inquiry(&self, request_id: &str, content: Option<serde_json::Value>) -> bool {
+        let sender = self.pending_inquiries.write().await.remove(request_id);
+        match sender {
+            Some(sender) => sender.send(content).is_ok(),
+            None => false,
+        }
+    }
+
+    async fn answer_elicitation(
+        &self,
+        request: CreateElicitationRequest,
+        responder: agent_client_protocol::v1::Responder<CreateElicitationResponse>,
+    ) -> AcpResult<()> {
+        let ElicitationMode::Form(form) = &request.mode else {
+            return respond_elicitation(responder, ElicitationAction::Decline);
+        };
+        let Some(session_id) = elicitation_session_id(&request) else {
+            return respond_elicitation(responder, ElicitationAction::Decline);
+        };
+        let events = {
+            let sessions = self.sessions.read().await;
+            sessions.get(&session_id).map(|entry| entry.events.clone())
+        };
+        let Some(events) = events else {
+            return respond_elicitation(responder, ElicitationAction::Decline);
+        };
+        let Some(fields) = inquiry_fields(&form.requested_schema) else {
+            return respond_elicitation(responder, ElicitationAction::Decline);
+        };
+        let request_id = format!(
+            "ask-{}-{}",
+            self.engine_id,
+            self.permission_seq.fetch_add(1, Ordering::Relaxed)
+        );
+        let (sender, receiver) = oneshot::channel();
+        self.pending_inquiries
+            .write()
+            .await
+            .insert(request_id.clone(), sender);
+        let _ = events.send(AcpSessionEvent::InquiryAsked {
+            request_id: request_id.clone(),
+            message: request.message.clone(),
+            fields: fields.clone(),
+        });
+        let answer = tokio::time::timeout(PERMISSION_WAIT, receiver).await;
+        self.pending_inquiries.write().await.remove(&request_id);
+        let action = match answer {
+            Ok(Ok(Some(content))) => match inquiry_content(&fields, &content) {
+                Some(content) => ElicitationAction::Accept(ElicitationAcceptAction::new().content(Some(content))),
+                None => ElicitationAction::Decline,
+            },
+            _ => ElicitationAction::Decline,
+        };
+        let _ = events.send(AcpSessionEvent::InquiryFinished { request_id });
+        respond_elicitation(responder, action)
     }
 
     pub async fn route_notification(&self, notification: SessionNotification) {
@@ -404,6 +475,7 @@ pub(crate) async fn spawn_engine(
     let write_fs_shared = shared.clone();
     let foreground_shared = shared.clone();
 
+    let elicitation_shared = shared.clone();
     let settle_shared = shared.clone();
     let task = tokio::spawn(async move {
         let result = Client
@@ -435,13 +507,11 @@ pub(crate) async fn spawn_engine(
                 async move |request: CreateElicitationRequest,
                             responder,
                             _connection: ConnectionTo<Agent>| {
-                    // 一期:结构化用户输入暂不支持,安全取消(§5.3)。
-                    let _ = request;
-                    responder
-                        .respond(CreateElicitationResponse::new(ElicitationAction::Cancel))
-                        .map_err(|error| {
-                            agent_client_protocol::Error::internal_error().data(error.to_string())
-                        })?;
+                    if let Err(error) = elicitation_shared.answer_elicitation(request, responder).await {
+                        warn!(%error, "failed to answer elicitation");
+                        return Err(agent_client_protocol::Error::internal_error()
+                            .data(error.to_string()));
+                    }
                     Ok(())
                 },
                 agent_client_protocol::on_receive_request!(),
@@ -710,6 +780,136 @@ pub(crate) fn cancel_notification(session_id: &str) -> CancelNotification {
 fn _assert_send_sync() {
     fn assert<T: Send + Sync>() {}
     assert::<EngineShared>();
+}
+
+fn respond_elicitation(
+    responder: agent_client_protocol::v1::Responder<CreateElicitationResponse>,
+    action: ElicitationAction,
+) -> AcpResult<()> {
+    responder
+        .respond(CreateElicitationResponse::new(action))
+        .map_err(|error| AcpError::Rpc {
+            method: "elicitation/create".into(),
+            message: error.to_string(),
+        })
+}
+
+fn elicitation_session_id(request: &CreateElicitationRequest) -> Option<String> {
+    match request.scope() {
+        ElicitationScope::Session(scope) => Some(scope.session_id.to_string()),
+        _ => None,
+    }
+}
+
+fn inquiry_fields(schema: &ElicitationSchema) -> Option<Vec<serde_json::Value>> {
+    let mut fields = Vec::new();
+    for (name, property) in &schema.properties {
+        match inquiry_field(name, property) {
+            Some(field) => fields.push(field),
+            None if schema.required.as_ref().is_some_and(|names| names.iter().any(|item| item == name)) => {
+                return None;
+            }
+            None => {}
+        }
+    }
+    if fields.is_empty() { None } else { Some(fields) }
+}
+
+fn inquiry_field(name: &str, property: &ElicitationPropertySchema) -> Option<serde_json::Value> {
+    match property {
+        ElicitationPropertySchema::String(schema) => {
+            let options = if let Some(one_of) = &schema.one_of {
+                one_of.iter().map(|option| serde_json::json!({
+                    "value": option.value, "label": option.title, "detail": option.description,
+                })).collect::<Vec<_>>()
+            } else {
+                schema.enum_values.as_ref()?.iter().map(|value| serde_json::json!({
+                    "value": value, "label": value,
+                })).collect()
+            };
+            if options.is_empty() { return None; }
+            Some(serde_json::json!({
+                "id": name,
+                "label": schema.title.clone().unwrap_or_else(|| name.to_string()),
+                "detail": schema.description,
+                "mode": "single",
+                "options": options,
+            }))
+        }
+        ElicitationPropertySchema::Array(schema) => {
+            let options = match &schema.items {
+                MultiSelectItems::String(items) => items.values.iter().map(|value| serde_json::json!({
+                    "value": value, "label": value,
+                })).collect::<Vec<_>>(),
+                MultiSelectItems::Titled(items) => items.options.iter().map(|option| serde_json::json!({
+                    "value": option.value, "label": option.title, "detail": option.description,
+                })).collect(),
+                MultiSelectItems::Other(_) | _ => return None,
+            };
+            if options.is_empty() { return None; }
+            Some(serde_json::json!({
+                "id": name,
+                "label": schema.title.clone().unwrap_or_else(|| name.to_string()),
+                "detail": schema.description,
+                "mode": "multiple",
+                "min": schema.min_items.unwrap_or(0),
+                "max": schema.max_items,
+                "options": options,
+            }))
+        }
+        ElicitationPropertySchema::Boolean(schema) => Some(serde_json::json!({
+            "id": name,
+            "label": schema.title.clone().unwrap_or_else(|| name.to_string()),
+            "detail": schema.description,
+            "mode": "boolean",
+            "options": [
+                { "value": "true", "label": "是" },
+                { "value": "false", "label": "否" },
+            ],
+        })),
+        _ => None,
+    }
+}
+
+fn inquiry_content(
+    fields: &[serde_json::Value],
+    content: &serde_json::Value,
+) -> Option<BTreeMap<String, ElicitationContentValue>> {
+    let object = content.as_object()?;
+    let mut out = BTreeMap::new();
+    for field in fields {
+        let id = field.get("id")?.as_str()?;
+        let mode = field.get("mode")?.as_str()?;
+        let allowed: Vec<&str> = field.get("options")?.as_array()?.iter()
+            .filter_map(|option| option.get("value").and_then(|value| value.as_str()))
+            .collect();
+        let value = object.get(id)?;
+        let converted = match mode {
+            "single" => {
+                let text = value.as_str()?;
+                if !allowed.iter().any(|item| *item == text) { return None; }
+                ElicitationContentValue::String(text.to_string())
+            }
+            "boolean" => ElicitationContentValue::Boolean(value.as_str()? == "true"),
+            "multiple" => {
+                let mut chosen = Vec::new();
+                for item in value.as_array()? {
+                    let text = item.as_str()?;
+                    if !allowed.iter().any(|option| *option == text) { return None; }
+                    chosen.push(text.to_string());
+                }
+                let min = field.get("min").and_then(|value| value.as_u64()).unwrap_or(0);
+                let max = field.get("max").and_then(|value| value.as_u64());
+                if (chosen.len() as u64) < min || max.is_some_and(|limit| chosen.len() as u64 > limit) {
+                    return None;
+                }
+                ElicitationContentValue::StringArray(chosen)
+            }
+            _ => return None,
+        };
+        out.insert(id.to_string(), converted);
+    }
+    Some(out)
 }
 
 #[cfg(test)]

@@ -227,14 +227,14 @@ fn map_tool_call_update(
                 fields.status == Some(ToolCallStatus::Failed),
             ))]
         }
-        // Pending / InProgress：引擎若带了标题或已有输出，当成进度；什么都没有就先不发。
+        // Preserve lifecycle updates even when the agent only sends a status.
         _ => {
             let empty: Vec<ToolCallContent> = Vec::new();
             let content = fields.content.as_deref().unwrap_or(&empty);
             let output = tool_output_value(content, &fields.raw_output);
             let title = fields.title.clone().unwrap_or_default();
             let text = output.get("text").and_then(Value::as_str).unwrap_or("");
-            if title.is_empty() && text.is_empty() {
+            if fields.status.is_none() && title.is_empty() && text.is_empty() {
                 Vec::new()
             } else {
                 vec![MappedEvent::Agent(json!({
@@ -243,6 +243,7 @@ fn map_tool_call_update(
                     "call_id": update.tool_call_id.to_string(),
                     "tool_name": fields.name.clone().unwrap_or(title.clone()),
                     "title": title,
+                    "input": fields.raw_input.clone(),
                     "output": output,
                 }))]
             }

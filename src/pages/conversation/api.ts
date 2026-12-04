@@ -36,6 +36,15 @@ export function cancelTurn(conversationId: string, turnId: string): Promise<Snap
   return invoke<Snapshot>("cancel_turn", { input: { conversationId, turnId } });
 }
 
+export function answerInquiry(input: {
+  conversationId: string;
+  turnId: string;
+  inquiryId: string;
+  content: Record<string, string | string[]> | null;
+}): Promise<void> {
+  return invoke("answer_inquiry", { input });
+}
+
 export function answerPermission(input: {
   conversationId: string;
   turnId: string;
@@ -121,4 +130,41 @@ export function engineOptions(engineId: string, forceRefresh = false): Promise<O
     }
   });
   return request;
+}
+
+export interface WorkspaceFilePreview {
+  path: string;
+  name: string;
+  kind: "text" | "image" | "media" | "pdf" | "binary" | string;
+  text: string | null;
+  dataUrl: string | null;
+  truncated: boolean;
+}
+
+export function previewWorkspaceFile(workspace: string, path: string): Promise<WorkspaceFilePreview> {
+  return invoke<WorkspaceFilePreview>("preview_workspace_file", { workspace, path });
+}
+
+export interface WorkspaceEntry {
+  name: string;
+  path: string;
+  kind: "dir" | "file" | string;
+}
+
+export function listWorkspaceEntries(workspace: string, path: string): Promise<WorkspaceEntry[]> {
+  return invoke<WorkspaceEntry[]>("list_workspace_entries", { workspace, path });
+}
+
+export interface FileOpener {
+  id: string;
+  label: string;
+  iconDataUrl?: string | null;
+}
+
+export function listFileOpeners(): Promise<FileOpener[]> {
+  return invoke<FileOpener[]>("list_file_openers");
+}
+
+export function openWorkspaceFile(workspace: string, path: string, opener: string): Promise<void> {
+  return invoke<void>("open_workspace_file", { workspace, path, opener });
 }

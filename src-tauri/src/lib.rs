@@ -7,8 +7,11 @@
 
 mod agent;
 mod agent_packages;
+mod app_updates;
 mod claude_transcript;
 mod dsh_models;
+mod dsh_observer;
+mod file_preview;
 mod journal;
 mod network_settings;
 mod session_store;
@@ -24,6 +27,7 @@ use agent::{AgentBackend, Opened};
 use agent_catalog::{AgentPresence, InstallMethod, Integration, OptionKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use file_preview::{list_file_openers, list_workspace_entries, open_workspace_file, preview_workspace_file};
 use session_store::SessionStore;
 use storage::StoragePaths;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -61,6 +65,13 @@ struct Permission {
     options: Vec<Value>,
 }
 
+#[derive(Clone)]
+struct Inquiry {
+    id: String,
+    message: String,
+    fields: Vec<Value>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Session {
     id: String,
@@ -76,15 +87,25 @@ struct Session {
     phase_label: String,
     #[serde(skip)]
     turn_id: Option<String>,
+    /// 当前 ACP 接收任务的所有者，回合结束后保留，直到下一轮接管。
+    #[serde(skip)]
+    pump_turn_id: Option<String>,
     started_at: Option<u64>,
+    #[serde(default)]
+    turn_completed_at: Option<u64>,
     #[serde(skip)]
     permission: Option<Permission>,
+    #[serde(skip)]
+    inquiry: Option<Inquiry>,
     notice: Option<String>,
     context_usage: Option<ContextUsage>,
     /// 这条会话能调的模型 / 思考强度 / 模式（来自 ACP `configOptions`）。
     options: Vec<OptionDto>,
     #[serde(default)]
     acp_session_id: Option<String>,
+    /// DeepSeek 的权限不在 ACP 回包里。官方进程只在启动时读 `DSH_PERMISSION_MODE`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dsh_permission: Option<String>,
     #[serde(skip)]
     connected: bool,
     /// 正在追加的正文与思考块，避免每个增量都新建一条消息。
@@ -112,12 +133,16 @@ impl Session {
             orb: "breathing".into(),
             phase_label: String::new(),
             turn_id: None,
+            pump_turn_id: None,
             started_at: None,
+            turn_completed_at: None,
             permission: None,
+            inquiry: None,
             notice: None,
             context_usage: None,
             options: Vec::new(),
             acp_session_id: None,
+            dsh_permission: None,
             connected: false,
             stream_id: None,
             thought_id: None,
@@ -134,9 +159,25 @@ impl Session {
             text: text.into(),
             tool: None,
             started_at: None,
-            completed_at: None,
+            completed_at: (kind == "user").then(now_ms),
         });
         id
+    }
+
+    fn close_text(&mut self) {
+        if let Some(id) = self.stream_id.take() {
+            if let Some(message) = self.message_mut(&id) {
+                message.completed_at = Some(now_ms());
+            }
+        }
+    }
+
+    fn end_turn_clock(&mut self) {
+        if self.turn_id.take().is_some() {
+            self.turn_completed_at = Some(now_ms());
+        }
+        self.close_text();
+        self.close_thought();
     }
 
     /// 思考流结束时记下完成时刻，下一段思考另起一条。
@@ -231,6 +272,11 @@ impl Model {
                 options.push(fresh.clone());
             }
         }
+        attach_dsh_permission(
+            &session.engine_id,
+            &mut options,
+            session.dsh_permission.as_deref(),
+        );
         options
     }
 
@@ -267,15 +313,28 @@ impl Model {
                     phase_label: session.phase_label.clone(),
                     turn_id: session.turn_id.clone(),
                     started_at: session.started_at,
+                    turn_completed_at: session.turn_completed_at,
                     permission: session.permission.as_ref().map(|permission| PermissionDto {
                         id: permission.id.clone(),
                         tool: permission.tool.clone(),
                         path: permission.path.clone(),
                         detail: permission.detail.clone(),
                     }),
+                    inquiry: session.inquiry.as_ref().map(|inquiry| InquiryDto {
+                        id: inquiry.id.clone(),
+                        message: inquiry.message.clone(),
+                        fields: inquiry.fields.clone(),
+                    }),
                     notice: session.notice.clone(),
                     context_usage: session.context_usage,
                     connected: session.connected,
+                    dsh_session_id: (session.engine_id == "dsh")
+                        .then(|| session.acp_session_id.clone())
+                        .flatten(),
+                    background_tool_message_ids: dsh_running_tools(session)
+                        .filter(|(_, in_current_turn)| session.turn_id.is_none() || !in_current_turn)
+                        .map(|(id, _)| id.to_string())
+                        .collect(),
                     options: self.session_options(session),
                 })
                 .collect(),
@@ -372,6 +431,14 @@ struct PermissionDto {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+struct InquiryDto {
+    id: String,
+    message: String,
+    fields: Vec<Value>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 struct SessionDto {
     id: String,
     title: String,
@@ -385,10 +452,14 @@ struct SessionDto {
     phase_label: String,
     turn_id: Option<String>,
     started_at: Option<u64>,
+    turn_completed_at: Option<u64>,
     permission: Option<PermissionDto>,
+    inquiry: Option<InquiryDto>,
     notice: Option<String>,
     context_usage: Option<ContextUsage>,
     connected: bool,
+    dsh_session_id: Option<String>,
+    background_tool_message_ids: Vec<String>,
     options: Vec<OptionDto>,
 }
 
@@ -578,6 +649,72 @@ fn filter_session_options(engine_id: &str, options: &mut [OptionDto]) -> bool {
     options != previous
 }
 
+fn present_engine_options(engine_id: &str, mut options: Vec<OptionDto>) -> Vec<OptionDto> {
+    filter_session_options(engine_id, &mut options);
+    attach_dsh_permission(engine_id, &mut options, None);
+    options
+}
+
+const DSH_PERMISSION_ID: &str = "permission";
+const DSH_PERMISSION_DEFAULT: &str = "workspace-write";
+
+/// 官方 `dsh-base` 用启动环境变量选权限，ACP 的 `set_config_option` 不接受这一项。
+fn canonical_dsh_permission(value: &str) -> Option<&'static str> {
+    match value {
+        "read-only" => Some("read-only"),
+        "workspace-write" => Some("workspace-write"),
+        "danger-full-access" => Some("danger-full-access"),
+        _ => None,
+    }
+}
+
+fn dsh_permission_choices() -> Vec<ChoiceDto> {
+    [
+        ("read-only", "只读", "不能改文件，执行前询问"),
+        ("workspace-write", "工作区可写", "可以改工作区，执行前询问"),
+        ("danger-full-access", "完全访问", "不限制沙箱，也不再询问"),
+    ]
+    .into_iter()
+    .map(|(value, label, description)| ChoiceDto {
+        value: value.into(),
+        label: label.into(),
+        group: None,
+        group_id: None,
+        description: Some(description.into()),
+    })
+    .collect()
+}
+
+/// 引擎没报 mode 时，给 DeepSeek 补上它启动参数里实际存在的三档权限。
+fn attach_dsh_permission(engine_id: &str, options: &mut Vec<OptionDto>, saved: Option<&str>) {
+    if engine_id != "dsh" {
+        return;
+    }
+    let current = saved
+        .and_then(canonical_dsh_permission)
+        .unwrap_or(DSH_PERMISSION_DEFAULT)
+        .to_string();
+    if let Some(option) = options
+        .iter_mut()
+        .find(|option| option.id == DSH_PERMISSION_ID)
+    {
+        option.kind = "mode".into();
+        option.current = current;
+        option.choices = dsh_permission_choices();
+        return;
+    }
+    if options.iter().any(|option| option.kind == "mode") {
+        return;
+    }
+    options.push(OptionDto {
+        id: DSH_PERMISSION_ID.into(),
+        name: "权限".into(),
+        kind: "mode".into(),
+        current,
+        choices: dsh_permission_choices(),
+    });
+}
+
 fn option_kind(kind: OptionKind) -> &'static str {
     match kind {
         OptionKind::Model => "model",
@@ -671,6 +808,22 @@ fn busy(phase: &str) -> bool {
     )
 }
 
+fn dsh_running_tools(session: &Session) -> impl Iterator<Item = (&str, bool)> {
+    let last_user = session.messages.iter().rposition(|message| message.kind == "user");
+    session.messages.iter().enumerate().filter_map(move |(index, message)| {
+        let tool = message.tool.as_ref()?;
+        (session.engine_id == "dsh"
+            && session.connected
+            && tool.state == "running"
+            && session.tools.get(&tool.call_id) == Some(&message.id))
+        .then_some((message.id.as_str(), last_user.is_some_and(|user| index > user)))
+    })
+}
+
+fn dsh_has_running_tools(session: &Session) -> bool {
+    dsh_running_tools(session).next().is_some()
+}
+
 /// 从引擎给的候选里挑一个来回。允许时优先「只这一次」，拒绝时优先「只拒这一次」。
 fn pick_option(options: &[Value], allow: bool) -> Option<String> {
     let wanted = if allow { "allow_once" } else { "reject_once" };
@@ -727,6 +880,58 @@ fn snapshot(store: State<Store>) -> Snapshot {
 #[tauri::command]
 fn default_workspace(paths: State<StoragePaths>) -> String {
     paths.default_workspace().to_string_lossy().into_owned()
+}
+
+fn dsh_event_root(store: &Store, conversation_id: &str, live: bool) -> Result<String, String> {
+    let model = store.model.lock().expect("model");
+    let session = model.sessions.iter().find(|session| {
+        session.id == conversation_id && session.engine_id == "dsh"
+    }).ok_or("没有找到 DeepSeek 对话")?;
+    if live && !session.connected {
+        return Err("DeepSeek 会话已断开".into());
+    }
+    session.acp_session_id.clone().ok_or_else(|| "DeepSeek 会话尚未建立".into())
+}
+
+#[tauri::command]
+fn dsh_events(
+    store: State<Store>,
+    paths: State<StoragePaths>,
+    conversation_id: String,
+    child_id: Option<String>,
+    offset: u64,
+) -> Result<dsh_observer::Page, String> {
+    let engine_store = paths.engine_store();
+    let root = dsh_event_root(&store, &conversation_id, false)?;
+    let owner = child_id.as_deref().unwrap_or(&root);
+    dsh_observer::verify_owner(&engine_store, &root, owner)?;
+    dsh_observer::read(&engine_store, owner, offset)
+}
+
+#[tauri::command]
+fn stop_dsh_job(
+    store: State<Store>,
+    paths: State<StoragePaths>,
+    conversation_id: String,
+    child_id: Option<String>,
+    job_id: String,
+) -> Result<(), String> {
+    let engine_store = paths.engine_store();
+    let root = dsh_event_root(&store, &conversation_id, true)?;
+    let owner = child_id.as_deref().unwrap_or(&root);
+    dsh_observer::verify_owner(&engine_store, &root, owner)?;
+    dsh_observer::request_stop(&engine_store, owner, &job_id)
+}
+
+#[tauri::command]
+fn stop_dsh_child(
+    store: State<Store>,
+    paths: State<StoragePaths>,
+    conversation_id: String,
+    child_id: String,
+) -> Result<(), String> {
+    let root = dsh_event_root(&store, &conversation_id, true)?;
+    dsh_observer::request_stop_child(&paths.engine_store(), &root, &child_id)
 }
 
 #[tauri::command]
@@ -931,7 +1136,7 @@ async fn engine_options(
             .refresh_options(&engine_id, &paths.probe_workspace())
             .await
             .map_err(|error| error.to_string())?;
-        let catalog = options_dto(&options);
+        let catalog = present_engine_options(&engine_id, options_dto(&options));
         store
             .model
             .lock()
@@ -948,21 +1153,22 @@ async fn engine_options(
         .engine_catalogs
         .get(&engine_id)
     {
-        return Ok(catalog.clone());
+        return Ok(present_engine_options(&engine_id, catalog.clone()));
     }
-    let key = format!("options-{}", now_ms());
-    let cwd = paths.probe_workspace();
-    match backend
-        .open(&engine_id, &key, &cwd, PermissionPolicy::DenyAll)
+    let options = backend
+        .refresh_options(&engine_id, &paths.probe_workspace())
         .await
-    {
-        Ok(opened) => {
-            let options = options_dto(&opened.view.config_options);
-            backend.close(&engine_id, &key).await;
-            Ok(options)
-        }
-        Err(error) => Err(error.to_string()),
+        .map_err(|error| error.to_string())?;
+    let catalog = present_engine_options(&engine_id, options_dto(&options));
+    let mut model = store.model.lock().expect("model");
+    if catalog.is_empty() {
+        return Ok(catalog);
     }
+    Ok(model
+        .engine_catalogs
+        .entry(engine_id)
+        .or_insert(catalog)
+        .clone())
 }
 
 /// 为已有对话重新读取当前 ACP 会话选项，修复历史会话中缺失或过期的模型目录。
@@ -1069,6 +1275,15 @@ async fn submit_turn(
     if text.is_empty() {
         return Err("输入为空".into());
     }
+    if let Some(mode) = input
+        .option_prefs
+        .as_ref()
+        .and_then(|prefs| prefs.get(DSH_PERMISSION_ID))
+        .cloned()
+    {
+        // 在记下用户消息之前重连，这样恢复编号仍按断开后的状态计算。
+        stage_dsh_permission_for_send(&store, &backend, &mode).await?;
+    }
     let presences = store.presences.lock().expect("presences").clone();
     let (conversation_id, engine_id, workspace, turn_id, resume_id) = {
         let mut model = store.model.lock().expect("model");
@@ -1106,12 +1321,21 @@ async fn submit_turn(
             session.notice = None;
             session.stream_id = None;
             session.thought_id = None;
-            session.tools.clear();
+            if !session.connected {
+                session.tools.clear();
+                session.pump_turn_id = None;
+            }
             session.phase = "starting".into();
-            session.orb = "connecting".into();
-            session.phase_label = "正在连接引擎".into();
+            if session.connected {
+                session.orb = "breathing".into();
+                session.phase_label = "正在发送".into();
+            } else {
+                session.orb = "connecting".into();
+                session.phase_label = "正在连接引擎".into();
+            }
             session.turn_id = Some(turn_id.clone());
             session.started_at = Some(now_ms());
+            session.turn_completed_at = None;
             session.push_message("user", text.clone());
             let resume_id = if session.connected {
                 None
@@ -1267,6 +1491,17 @@ async fn submit_turn(
         }
     }
     set_turn_stage(&app, &conversation_id, "正在提交消息");
+    let events = {
+        let mut model = store.model.lock().expect("model");
+        let session = session_mut(&mut model, &conversation_id)?;
+        let events = if session.pump_turn_id.is_some() {
+            opened.events.resubscribe()
+        } else {
+            opened.events
+        };
+        session.pump_turn_id = Some(turn_id.clone());
+        events
+    };
     if let Err(error) = backend.prompt(&engine_id, &conversation_id, text).await {
         return Err(fail_turn(&app, &conversation_id, error.to_string()));
     }
@@ -1276,7 +1511,7 @@ async fn submit_turn(
         conversation_id.clone(),
         engine_id,
         turn_id,
-        opened.events,
+        events,
     );
     Ok(store.snapshot())
 }
@@ -1349,10 +1584,12 @@ fn fail_turn(app: &AppHandle, conversation_id: &str, message: String) -> String 
     {
         session.phase = "failed".into();
         session.connected = false;
+        session.pump_turn_id = None;
         session.orb = "breathing".into();
         session.phase_label = String::new();
-        session.turn_id = None;
+        session.end_turn_clock();
         session.permission = None;
+        session.inquiry = None;
         session.notice = Some(message.clone());
         store.checkpoint(session, true);
     }
@@ -1372,13 +1609,19 @@ fn spawn_pump(
     tauri::async_runtime::spawn(async move {
         let first_deadline = tokio::time::Instant::now() + FIRST_PROGRESS;
         let mut waiting_for_progress = true;
+        let mut prompt_running = true;
         loop {
             let deadline = if waiting_for_progress {
                 first_deadline
             } else {
                 tokio::time::Instant::now() + PUMP_IDLE
             };
-            let terminal = match tokio::time::timeout_at(deadline, events.recv()).await {
+            let received = if prompt_running {
+                tokio::time::timeout_at(deadline, events.recv()).await
+            } else {
+                Ok(events.recv().await)
+            };
+            match received {
                 Ok(Ok(event)) => {
                     waiting_for_progress &= !matches!(
                         &event,
@@ -1390,7 +1633,23 @@ fn spawn_pump(
                         }
                         _ => None,
                     };
-                    let terminal = apply_event(&app, &conversation_id, &engine_id, &turn_id, event);
+                    let inquiry_id = match &event {
+                        AcpSessionEvent::InquiryAsked { request_id, .. } => Some(request_id.clone()),
+                        _ => None,
+                    };
+                    let closed = matches!(&event, AcpSessionEvent::Closed { .. });
+                    let finished = matches!(&event, AcpSessionEvent::PromptFinished(_));
+                    let Some(terminal) =
+                        apply_event(&app, &conversation_id, &engine_id, &turn_id, event)
+                    else {
+                        break;
+                    };
+                    if closed {
+                        break;
+                    }
+                    if finished {
+                        prompt_running = false;
+                    }
                     if let Some(id) = permission_id {
                         let cancelling = app
                             .state::<Store>()
@@ -1411,10 +1670,17 @@ fn spawn_pump(
                                 .await;
                         }
                     }
-                    terminal
+                    if terminal {
+                        if let Some(id) = inquiry_id {
+                            let _ = app
+                                .state::<AgentBackend>()
+                                .answer_inquiry(&engine_id, &id, None)
+                                .await;
+                        }
+                    }
                 }
                 // 落后了只丢几条增量，不该把整轮对话掐掉。
-                Ok(Err(broadcast::error::RecvError::Lagged(_))) => false,
+                Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
                 failure => {
                     let active = {
                         let store = app.state::<Store>();
@@ -1439,34 +1705,47 @@ fn spawn_pump(
                     }
                     break;
                 }
-            };
-            if terminal {
-                break;
             }
         }
     });
 }
 
-/// 把一条 ACP 事件落到会话上。返回 `true` 表示这一轮结束了，泵可以收工。
+/// 把一条 ACP 事件落到会话上。None 表示已由另一接收任务接管。
 fn apply_event(
     app: &AppHandle,
     conversation_id: &str,
     engine_id: &str,
     turn_id: &str,
     event: AcpSessionEvent,
-) -> bool {
+) -> Option<bool> {
     let store = app.state::<Store>();
     let presences = store.presences.lock().expect("presences").clone();
     let mut model = store.model.lock().expect("model");
-    let Some(session) = model.sessions.iter_mut().find(|session| {
-        session.id == conversation_id && session.turn_id.as_deref() == Some(turn_id)
-    }) else {
-        return true;
-    };
+    let session = model.sessions.iter_mut().find(|session| {
+        session.id == conversation_id && session.pump_turn_id.as_deref() == Some(turn_id)
+    })?;
+    let active_turn = session.turn_id.as_deref() == Some(turn_id);
+    if !active_turn
+        && matches!(
+            &event,
+            AcpSessionEvent::PermissionAsked { .. } | AcpSessionEvent::InquiryAsked { .. }
+        )
+    {
+        return Some(true);
+    }
     let cancelling = session.phase == "cancelling";
     let terminal = match event {
         AcpSessionEvent::Agent(value) => {
-            apply_agent_event(session, &value);
+            let previous_turn_tool = value
+                .get("call_id")
+                .and_then(Value::as_str)
+                .and_then(|id| session.tools.get(id))
+                .is_some_and(|id| {
+                    session.messages.iter().rev()
+                        .take_while(|message| message.kind != "user")
+                        .all(|message| &message.id != id)
+                });
+            apply_agent_event(session, &value, active_turn && !previous_turn_tool);
             false
         }
         AcpSessionEvent::ConfigOptions(options) => {
@@ -1494,7 +1773,7 @@ fn apply_event(
             options,
         } => {
             if cancelling {
-                return false;
+                return Some(true);
             }
             let tool = input
                 .as_ref()
@@ -1519,9 +1798,30 @@ fn apply_event(
             session.phase_label = "等待你的决定".into();
             false
         }
-        AcpSessionEvent::PermissionDecided { allowed, .. } => {
+        AcpSessionEvent::InquiryAsked { request_id, message, fields } => {
             if cancelling {
-                return false;
+                return Some(true);
+            }
+            session.inquiry = Some(Inquiry { id: request_id, message, fields });
+            session.phase = "waiting_permission".into();
+            session.orb = "listening".into();
+            session.phase_label = "等待你的回答".into();
+            false
+        }
+        AcpSessionEvent::InquiryFinished { request_id } => {
+            if session.inquiry.as_ref().is_some_and(|inquiry| inquiry.id == request_id) {
+                session.inquiry = None;
+                if session.phase == "waiting_permission" && session.permission.is_none() {
+                    session.phase = "composing".into();
+                    session.orb = "composing".into();
+                    session.phase_label = "继续".into();
+                }
+            }
+            false
+        }
+        AcpSessionEvent::PermissionDecided { allowed, .. } => {
+            if cancelling || !active_turn {
+                return Some(false);
             }
             session.permission = None;
             session.phase = "composing".into();
@@ -1535,6 +1835,9 @@ fn apply_event(
             false
         }
         AcpSessionEvent::PromptFinished(result) => {
+            if !active_turn {
+                return Some(false);
+            }
             if cancelling {
                 mark_interrupted_tools(session);
             }
@@ -1564,12 +1867,15 @@ fn apply_event(
             false
         }
         AcpSessionEvent::Closed { reason } => {
-            if cancelling {
-                mark_interrupted_tools(session);
-            }
+            mark_interrupted_tools(session);
             session.connected = false;
-            session.turn_id = None;
+            session.pump_turn_id = None;
+            if session.turn_id.is_some() && !active_turn {
+                return Some(true);
+            }
+            session.end_turn_clock();
             session.permission = None;
+            session.inquiry = None;
             session.phase = "idle".into();
             session.orb = "breathing".into();
             session.phase_label = String::new();
@@ -1582,11 +1888,11 @@ fn apply_event(
         session.orb = "working".into();
         session.phase_label = "停止中".into();
     }
-    store.checkpoint(session, terminal);
+    store.checkpoint(session, terminal || !active_turn);
     let snapshot = model.snapshot(&presences);
     drop(model);
     let _ = app.emit("conversation://snapshot", snapshot);
-    terminal
+    Some(terminal)
 }
 
 fn mark_interrupted_tools(session: &mut Session) {
@@ -1602,13 +1908,13 @@ fn mark_interrupted_tools(session: &mut Session) {
 }
 
 fn settle_turn(session: &mut Session, result: Result<StopReasonKind, String>) {
-    session.turn_id = None;
+    session.end_turn_clock();
     session.permission = None;
+    session.inquiry = None;
     session.orb = "breathing".into();
     session.phase_label = String::new();
     match result {
         Ok(stop) => {
-            session.close_thought();
             let text = stop_text(&stop);
             session.phase = if stop.is_error() {
                 "failed".into()
@@ -1625,7 +1931,6 @@ fn settle_turn(session: &mut Session, result: Result<StopReasonKind, String>) {
             };
         }
         Err(error) => {
-            session.close_thought();
             session.phase = "failed".into();
             session.notice = Some(error);
         }
@@ -1664,7 +1969,7 @@ fn orb_for_tool(name: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn apply_agent_event(session: &mut Session, value: &Value) {
+fn apply_agent_event(session: &mut Session, value: &Value, active_turn: bool) {
     let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
     let text = value.get("text").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -1682,13 +1987,16 @@ fn apply_agent_event(session: &mut Session, value: &Value) {
         "text_delta" => {
             session.close_thought();
             session.push_text(Slot::Text, text);
-            session.phase = "composing".into();
-            session.orb = "composing".into();
-            session.phase_label = "正在回复".into();
+            if active_turn {
+                session.phase = "composing".into();
+                session.orb = "composing".into();
+                session.phase_label = "正在回复".into();
+            }
         }
         "reasoning_delta" => {
+            session.close_text();
             session.push_text(Slot::Thought, text);
-            if !busy(&session.phase) || session.phase == "starting" {
+            if active_turn && (!busy(&session.phase) || session.phase == "starting") {
                 session.phase = "composing".into();
                 session.orb = "breathing".into();
                 session.phase_label = "正在思考".into();
@@ -1696,6 +2004,7 @@ fn apply_agent_event(session: &mut Session, value: &Value) {
         }
         "tool_call_started" => {
             session.close_thought();
+            session.close_text();
             let call_id = value
                 .get("call_id")
                 .and_then(Value::as_str)
@@ -1716,10 +2025,12 @@ fn apply_agent_event(session: &mut Session, value: &Value) {
             if !call_id.is_empty() {
                 session.tools.insert(call_id, id);
             }
-            session.phase = "tool".into();
-            let (orb, _) = orb_for_tool(name);
-            session.orb = orb.into();
-            session.phase_label = label;
+            if active_turn {
+                session.phase = "tool".into();
+                let (orb, _) = orb_for_tool(name);
+                session.orb = orb.into();
+                session.phase_label = label;
+            }
         }
         "tool_call_progress" => {
             let call_id = value.get("call_id").and_then(Value::as_str).unwrap_or("");
@@ -1728,6 +2039,17 @@ fn apply_agent_event(session: &mut Session, value: &Value) {
                 .and_then(Value::as_str)
                 .unwrap_or("工具")
                 .to_string();
+            if !call_id.is_empty() && !session.tools.contains_key(call_id) {
+                let title = value.get("title").and_then(Value::as_str).unwrap_or("");
+                let tool = journal::open_tool(&name, title, call_id, value.get("input"), now_ms());
+                session.close_thought();
+                session.close_text();
+                let id = session.push_message("tool", journal::row_text(&tool, now_ms()));
+                if let Some(message) = session.message_mut(&id) {
+                    message.tool = Some(tool);
+                }
+                session.tools.insert(call_id.to_string(), id);
+            }
             let id = session.tools.get(call_id).cloned();
             let workspace = session.workspace.clone();
             let mut label = None;
@@ -1742,10 +2064,12 @@ fn apply_agent_event(session: &mut Session, value: &Value) {
                     }
                 }
             }
-            let (orb, _) = orb_for_tool(&name);
-            session.phase = "tool".into();
-            session.orb = orb.into();
-            session.phase_label = label.unwrap_or(name);
+            if active_turn {
+                let (orb, _) = orb_for_tool(&name);
+                session.phase = "tool".into();
+                session.orb = orb.into();
+                session.phase_label = label.unwrap_or(name);
+            }
         }
         "tool_call_finished" => {
             let call_id = value.get("call_id").and_then(Value::as_str).unwrap_or("");
@@ -1813,14 +2137,22 @@ fn apply_agent_event(session: &mut Session, value: &Value) {
                     }
                 }
             }
-            session.phase = "composing".into();
-            session.orb = "composing".into();
-            session.phase_label = "正在回复".into();
+            if active_turn {
+                session.phase = "composing".into();
+                session.orb = "composing".into();
+                session.phase_label = "正在回复".into();
+            }
         }
         // 计划、提示、未识别事件：先当通知展示，别丢。
         _ => {
             if let Some(message) = value.get("message").and_then(Value::as_str) {
-                session.notice = Some(message.to_string());
+                if active_turn {
+                    session.notice = Some(message.to_string());
+                } else {
+                    session.close_thought();
+                    session.close_text();
+                    session.push_message("system", message);
+                }
             }
         }
     }
@@ -1949,12 +2281,153 @@ async fn answer_permission(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InquiryInput {
+    conversation_id: String,
+    turn_id: String,
+    inquiry_id: String,
+    content: Option<Value>,
+}
+
+#[tauri::command]
+async fn answer_inquiry(
+    store: State<'_, Store>,
+    backend: State<'_, AgentBackend>,
+    input: InquiryInput,
+) -> Result<(), String> {
+    let engine_id = {
+        let model = store.model.lock().expect("model");
+        let session = model
+            .sessions
+            .iter()
+            .find(|session| session.id == input.conversation_id)
+            .ok_or_else(|| "会话不存在".to_string())?;
+        if session.turn_id.as_deref() != Some(input.turn_id.as_str()) {
+            return Err("回合已经结束".into());
+        }
+        let inquiry = session.inquiry.as_ref().ok_or_else(|| "没有待回答的问题".to_string())?;
+        if inquiry.id != input.inquiry_id {
+            return Err("这个问题已经过期".into());
+        }
+        session.engine_id.clone()
+    };
+    let answered = backend
+        .answer_inquiry(&engine_id, &input.inquiry_id, input.content)
+        .await
+        .map_err(|error| format!("回答失败：{error}"))?;
+    if !answered {
+        return Err("这个问题已经结束".into());
+    }
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OptionInput {
     conversation_id: String,
     option_id: String,
     value: String,
+}
+
+/// 发送前把 DeepSeek 权限写进启动环境。正在跑的进程要换档时，先等其他会话结束再重连。
+async fn stage_dsh_permission_for_send(
+    store: &Store,
+    backend: &AgentBackend,
+    mode: &str,
+) -> Result<(), String> {
+    let mode = canonical_dsh_permission(mode).ok_or("这个权限档不可用")?;
+    let restart = backend.dsh_permission_restart_required(mode).await;
+    if restart && backend.dsh_has_live_jobs() {
+        return Err("DeepSeek 仍有后台任务在运行，请等任务结束后再切换权限".into());
+    }
+    if restart
+        && store
+            .model
+            .lock()
+            .expect("model")
+            .sessions
+            .iter()
+            .any(|session| {
+                session.engine_id == "dsh" && (busy(&session.phase) || dsh_has_running_tools(session))
+            })
+    {
+        return Err("DeepSeek 的权限需要重新连接引擎，请等正在运行的回复和后台工具结束后再发送".into());
+    }
+    if backend.align_dsh_permission(mode, restart).await? {
+        let mut model = store.model.lock().expect("model");
+        for session in &mut model.sessions {
+            if session.engine_id == "dsh" {
+                session.connected = false;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn switch_dsh_permission(
+    app: AppHandle,
+    store: State<'_, Store>,
+    backend: State<'_, AgentBackend>,
+    input: OptionInput,
+) -> Result<Vec<OptionDto>, String> {
+    let mode = canonical_dsh_permission(&input.value).ok_or("这个权限档不可用")?;
+    let restart = backend.dsh_permission_restart_required(mode).await;
+    let deferred = restart
+        && (backend.dsh_has_live_jobs() || store
+            .model
+            .lock()
+            .expect("model")
+            .sessions
+            .iter()
+            .any(|session| {
+                session.engine_id == "dsh"
+                    && ((session.id != input.conversation_id && busy(&session.phase))
+                        || dsh_has_running_tools(session))
+            }));
+    {
+        let mut model = store.model.lock().expect("model");
+        let session = session_mut(&mut model, &input.conversation_id)?;
+        session.dsh_permission = Some(mode.to_string());
+        if let Some(option) = session
+            .options
+            .iter_mut()
+            .find(|option| option.id == DSH_PERMISSION_ID)
+        {
+            option.current = mode.to_string();
+        }
+        if deferred {
+            session.notice =
+                Some("DeepSeek 仍有回复或后台工具在运行，权限将在之后重新连接时生效".into());
+        } else if session.notice.as_deref()
+            == Some("DeepSeek 仍有回复或后台工具在运行，权限将在之后重新连接时生效")
+        {
+            session.notice = None;
+        }
+        store.persist(session)?;
+    }
+    if backend
+        .align_dsh_permission(mode, restart && !deferred)
+        .await?
+    {
+        let mut model = store.model.lock().expect("model");
+        for session in &mut model.sessions {
+            if session.engine_id == "dsh" {
+                session.connected = false;
+            }
+        }
+    }
+    let options = {
+        let model = store.model.lock().expect("model");
+        model
+            .sessions
+            .iter()
+            .find(|session| session.id == input.conversation_id)
+            .map(|session| model.session_options(session))
+            .ok_or("会话不存在")?
+    };
+    let _ = app.emit("conversation://snapshot", store.snapshot());
+    Ok(options)
 }
 
 /// 换模型 / 思考强度 / 交互模式。返回回带后的全量选项，前端直接重渲染。
@@ -1989,7 +2462,13 @@ async fn set_session_option(
         if busy(&session.phase) {
             return Err("请等当前回复结束后再切换选项".into());
         }
-        if session.engine_id == "dsh" && !session.connected {
+        if input.option_id == DSH_PERMISSION_ID {
+            if session.engine_id != "dsh" {
+                return Err("这个会话没有该项设置".into());
+            }
+            // 锁在这个块结束时放下，再去改启动环境。跨 await 握着锁会让命令 future 不是 Send。
+        } else if !session.connected {
+            // 引擎进程还没起来时先把选择记在会话上，下一条消息连上后再下发。
             let mut updated = session.clone();
             updated.options = effective_options;
             let option = updated
@@ -2005,8 +2484,8 @@ async fn set_session_option(
                 return Err("这个选项已不可用".into());
             }
             let model_changed = option.kind == "model" && option.current != input.value;
-            option.current = input.value;
-            if model_changed {
+            option.current = input.value.clone();
+            if updated.engine_id == "dsh" && model_changed {
                 updated.context_usage = None;
                 updated.options.retain(|option| option.kind != "effort");
             }
@@ -2017,6 +2496,9 @@ async fn set_session_option(
             let _ = app.emit("conversation://snapshot", store.snapshot());
             return Ok(options);
         }
+    }
+    if input.option_id == DSH_PERMISSION_ID {
+        return switch_dsh_permission(app, store, backend, input).await;
     }
     let (engine_id, options) = {
         let model = store.model.lock().expect("model");
@@ -2101,6 +2583,93 @@ fn save_draft(store: State<Store>, input: DraftInput) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{
+        apply_agent_event, canonical_dsh_permission, dsh_has_running_tools, settle_turn, Session,
+        StopReasonKind,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn finishes_each_message_and_freezes_the_turn_clock() {
+        let mut session = Session::new("test".into(), String::new(), "dsh".into());
+        session.turn_id = Some("turn".into());
+        session.push_message("user", "test");
+        assert!(session.messages[0].completed_at.is_some());
+
+        apply_agent_event(&mut session, &json!({ "type": "text_delta", "text": "first" }), true);
+        assert!(session.messages[1].completed_at.is_none());
+        apply_agent_event(&mut session, &json!({ "type": "reasoning_delta", "text": "thinking" }), true);
+        assert!(session.messages[1].completed_at.is_some());
+        apply_agent_event(&mut session, &json!({ "type": "text_delta", "text": "last" }), true);
+        settle_turn(&mut session, Ok(StopReasonKind::EndTurn));
+        assert!(session.messages[3].completed_at.is_some());
+        assert!(session.turn_id.is_none());
+        let completed = session.turn_completed_at;
+        assert!(completed.is_some());
+        session.end_turn_clock();
+        assert_eq!(session.turn_completed_at, completed);
+    }
+
+    #[test]
+    fn background_tool_finishes_without_reopening_the_prompt() {
+        let mut session = Session::new("test".into(), String::new(), "dsh".into());
+        session.connected = true;
+        apply_agent_event(&mut session, &json!({
+            "type": "tool_call_started", "call_id": "child", "tool_name": "subagent"
+        }), true);
+        settle_turn(&mut session, Ok(StopReasonKind::EndTurn));
+        assert!(dsh_has_running_tools(&session));
+        apply_agent_event(&mut session, &json!({
+            "type": "tool_call_progress", "call_id": "child", "output": { "text": "working" }
+        }), false);
+        apply_agent_event(&mut session, &json!({
+            "type": "tool_call_finished", "call_id": "child", "output": { "text": "done" }
+        }), false);
+        assert_eq!(session.phase, "completed");
+        assert_eq!(session.messages.len(), 1);
+        let tool = session.messages[0].tool.as_ref().unwrap();
+        assert_eq!(tool.state, "completed");
+        assert_eq!(tool.output.as_deref(), Some("done"));
+        assert!(!dsh_has_running_tools(&session));
+    }
+
+    #[test]
+    fn thought_and_reply_keep_their_received_order() {
+        let mut session = Session::new("test".into(), String::new(), "dsh".into());
+        for (kind, text) in [
+            ("text_delta", "先说明"),
+            ("reasoning_delta", "[Quick: ephemeral_react]"),
+            ("text_delta", "再回复"),
+        ] {
+            apply_agent_event(&mut session, &json!({ "type": kind, "text": text }), true);
+        }
+        let blocks: Vec<_> = session.messages.iter().map(|message| {
+            (message.kind.as_str(), message.text.as_str())
+        }).collect();
+        assert_eq!(blocks, vec![
+            ("assistant", "先说明"),
+            ("thought", "[Quick: ephemeral_react]"),
+            ("assistant", "再回复"),
+        ]);
+    }
+
+    #[test]
+    fn dsh_permission_accepts_only_the_launch_presets() {
+        assert_eq!(canonical_dsh_permission("read-only"), Some("read-only"));
+        assert_eq!(
+            canonical_dsh_permission("workspace-write"),
+            Some("workspace-write")
+        );
+        assert_eq!(
+            canonical_dsh_permission("danger-full-access"),
+            Some("danger-full-access")
+        );
+        assert_eq!(canonical_dsh_permission("ask"), None);
+    }
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -2141,12 +2710,17 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            dsh_events,
+            stop_dsh_job,
+            stop_dsh_child,
             snapshot,
             default_workspace,
             delete_conversation,
             refresh_agents,
             install_agent,
             agent_versions,
+            app_updates::check_app_update,
+            app_updates::open_app_release_page,
             network_settings::load_network_settings,
             network_settings::detect_network_proxies,
             network_settings::save_network_settings,
@@ -2156,8 +2730,13 @@ pub fn run() {
             submit_turn,
             cancel_turn,
             answer_permission,
+            answer_inquiry,
             set_session_option,
-            save_draft
+            save_draft,
+            preview_workspace_file,
+            list_workspace_entries,
+            list_file_openers,
+            open_workspace_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building FirstLight");

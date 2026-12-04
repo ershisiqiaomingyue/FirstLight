@@ -10,6 +10,7 @@ import {
 } from "rain-ui";
 import { cachedEngineOptions, engineOptions } from "./api";
 import { rememberedChoices } from "./enginePrefs";
+import { useFullAccessConfirm } from "./FullAccessDialog";
 import { AgentPicker, optionChoices } from "./pickers";
 import { workspaceName } from "./sidebar/WorkspaceSidebar";
 import type { Engine, Option } from "./types";
@@ -39,6 +40,7 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
   const [selectedEngine, setSelectedEngine] = useState("");
   const [result, setResult] = useState<{ engineId: string; options?: Option[]; error?: string }>();
   const [picks, setPicks] = useState<Record<string, string>>({});
+  const { request, dialog } = useFullAccessConfirm();
   const open = project !== null;
   const ready = engines.filter((engine) => engine.status === "ready");
   const engine = ready.find((item) => item.id === selectedEngine) ??
@@ -111,12 +113,17 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
 
           {options?.filter((option) => kindLabel[option.kind] && option.choices.length).map((option) => (
             <div key={option.id} className="contents">
-              <p className="text-xs text-muted-foreground">{kindLabel[option.kind] ?? option.name}</p>
+              <p className="text-xs text-muted-foreground">{option.id === "permission" ? "权限" : kindLabel[option.kind] ?? option.name}</p>
               <Select
                 options={optionChoices(option, engineId)}
                 value={optionPrefs[option.id]}
-                onChange={(value) => setPicks((current) => ({ ...current, [option.id]: value }))}
-                aria-label={`选择${kindLabel[option.kind] ?? option.name}`}
+                onChange={(value) => {
+                  const label = optionChoices(option, engineId).find((choice) => choice.value === value)?.label;
+                  request(option.kind, value, typeof label === "string" ? label : undefined, () => {
+                    setPicks((current) => ({ ...current, [option.id]: value }));
+                  });
+                }}
+                aria-label={`选择${option.id === "permission" ? "权限" : kindLabel[option.kind] ?? option.name}`}
                 className="w-full"
               />
             </div>
@@ -128,6 +135,7 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
         {error ? <p role="alert" className="mt-3 text-xs text-destructive">读不到可选档位：{error}</p> : null}
         {!engine && !loading ? <p className="mt-3 text-xs text-muted-foreground">还没有能对话的智能体，先到设置里装一个（或切到「对话」）。</p> : null}
 
+        {dialog}
         <div className="mt-6 flex items-center justify-end gap-2">
           <Button variant="danger" size="sm" onClick={onClose}>取消</Button>
           <Button size="sm" disabled={!engine} onClick={start}>开始对话</Button>

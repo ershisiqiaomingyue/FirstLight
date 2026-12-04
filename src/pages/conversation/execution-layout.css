@@ -187,16 +187,13 @@
   scrollbar-color: hsl(var(--border)) transparent;
 }
 
-.conversation-page .fl-thought-body .message-markdown {
+.conversation-page .fl-thought-text {
   color: hsl(var(--muted-foreground));
   font-size: 13px;
   font-style: italic;
   line-height: 1.72;
-}
-
-.conversation-page .fl-thought-body .message-markdown :is(h1, h2, h3, h4) {
-  font-size: inherit;
-  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -221,8 +218,215 @@
 .conversation-page .fl-params-summary:focus-visible,
 .conversation-page .fl-thought-summary:focus-visible,
 .conversation-page .fl-thought-body:focus-visible,
-.conversation-page .fl-tool-output:focus-visible {
+.conversation-page .fl-tool-output:focus-visible,
+.conversation-page .fl-diff-hunk:focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: -2px;
   border-radius: 6px;
+}
+
+.conversation-page .fl-edited {
+  margin: 0 0 4px;
+  color: hsl(var(--muted-foreground));
+}
+
+.conversation-page .fl-turn-diff-note {
+  margin: 0;
+}
+
+.conversation-page .fl-edited ul,
+.conversation-page .fl-turn-diff ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conversation-page .fl-inline-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  white-space: nowrap;
+}
+
+.conversation-page .fl-edited-link {
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font: inherit;
+  text-decoration: underline dotted hsl(var(--muted-foreground) / 0.5) 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.conversation-page .fl-edited-link:is(:hover, :focus-visible, [aria-current="true"]) {
+  color: color-mix(in srgb, hsl(var(--muted-foreground)) 78%, hsl(var(--foreground)));
+  text-decoration-color: hsl(var(--muted-foreground) / 0.8);
+}
+
+.conversation-page .fl-edited-link:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+.conversation-page .fl-turn-diff-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conversation-page .fl-turn-diff-file:hover {
+  background: hsl(var(--accent));
+}
+
+.conversation-page .fl-turn-diff-file:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}
+
+.conversation-page .fl-turn-diff-file[aria-current="true"] {
+  background: hsl(var(--secondary));
+}
+
+.conversation-page .fl-edited-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-page .fl-diff-counts {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-page .fl-diff-add {
+  color: var(--diff-added);
+}
+
+.conversation-page .fl-diff-del {
+  color: var(--diff-removed);
+}
+
+.conversation-page .fl-turn-diff {
+  margin-top: 0;
+  overflow: hidden;
+  padding: 0 10px 4px;
+  border: 1px solid hsl(var(--border) / 0.78);
+  border-radius: 12px;
+  background: var(--conversation-tool-surface);
+  color: hsl(var(--foreground));
+}
+
+.conversation-page .fl-turn-diff-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  background: hsl(var(--secondary));
+  color: hsl(var(--muted-foreground));
+}
+
+.conversation-page .fl-turn-diff header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  border-bottom: 1px solid hsl(var(--border) / 0.7);
+}
+
+.conversation-page .fl-turn-diff header > button {
+  margin-left: auto;
+}
+
+.conversation-page .fl-turn-diff ul {
+  padding-block: 4px;
+}
+
+.conversation-page .fl-turn-diff-actions {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 0 4px;
+  color: hsl(var(--muted-foreground));
+}
+
+.conversation-page .fl-turn-diff-actions button:hover,
+.conversation-page .fl-turn-diff-actions button:focus-visible {
+  background: hsl(var(--accent));
+  color: hsl(var(--foreground));
+}
+
+.conversation-page .fl-turn-diff-copy-error {
+  color: var(--destructive-ink);
+  font-size: 12px;
+}
+
+.conversation-page .workspace-turn {
+  gap: 4px;
+}
+
+.conversation-page .fl-turn-diff-note {
+  margin: 2px 4px 0;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+}
+
+@container reading (max-width: 420px) {
+  .conversation-page .fl-turn-diff header {
+    gap: 6px;
+  }
+
+  .conversation-page .fl-turn-diff-mark {
+    width: 24px;
+    height: 24px;
+  }
+
+  .conversation-page .fl-turn-diff-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .conversation-page .fl-turn-diff header > button {
+    flex: none;
+    margin-left: 0;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+
+.conversation-page .fl-diff-hunk {
+  margin: 2px 0 6px;
+  max-height: 160px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--conversation-tool-surface);
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
 }

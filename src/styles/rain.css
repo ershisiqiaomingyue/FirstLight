@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+input.checkbox[type="checkbox"]:not(:checked):not(:indeterminate) {
+    border-color: hsl(var(--muted-foreground) / 0.65);
+}
+
 :root,
 :root[data-theme] {
   --destructive: 354 63% 44%;
@@ -13,12 +17,37 @@
   --destructive-ink: #a92d3b;
 }
 
+:root :is(.bg-popover, .context-menu, .ui-tooltip, .ui-modal, .ui-access-menu,
+  [data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+  background-color: var(--floating-surface);
+}
+
+.firstlight-toast[data-sonner-toast][data-styled="true"] {
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 8px 16px;
+  gap: 8px;
+  border-radius: 999px;
+  background: var(--floating-surface);
+}
+
 .firstlight-toast[data-sonner-toast][data-styled="true"] [data-description] {
   color: hsl(var(--muted-foreground));
 }
 
 .firstlight-toast[data-type="error"] [data-icon] {
   color: var(--destructive-ink);
+}
+
+.firstlight-toast[data-type="success"] [data-icon] {
+  color: hsl(var(--success));
+}
+
+.firstlight-toast[data-type="warning"] [data-icon] {
+  color: hsl(var(--warning));
 }
 
 @layer base {
@@ -29,13 +58,16 @@
     --desktop-rail: hsl(var(--background));
     --desktop-content-surface: color-mix(in srgb, hsl(var(--secondary)) 46%, var(--desktop-rail));
     --desktop-selection: hsl(var(--secondary));
-    --bot-menu-surface: color-mix(in srgb, hsl(var(--popover)) 50%, var(--desktop-selection));
+    --bot-menu-surface: var(--floating-surface);
     --bot-menu-highlight: var(--desktop-selection);
     --bot-menu-switch-off: color-mix(in srgb, hsl(var(--border)) 66%, hsl(var(--muted-foreground)));
     --bot-menu-switch-on: hsl(var(--primary));
     --composer-surface: color-mix(in srgb, hsl(var(--secondary)) var(--composer-surface-tone), var(--desktop-content-surface));
+    --floating-surface: var(--composer-surface);
     --conversation-tool-surface: color-mix(in srgb, hsl(var(--secondary)) 68.18%, var(--desktop-rail));
     --conversation-danger-ink: var(--destructive-ink);
+    --diff-added: #3fb950;
+    --diff-removed: var(--destructive-ink);
     --composer-glass: color-mix(in srgb, var(--composer-surface) 82%, transparent);
     --composer-edge: color-mix(in srgb, hsl(var(--foreground)) var(--composer-edge-tone), transparent);
     --composer-sheen: color-mix(in srgb, hsl(var(--foreground)) var(--composer-sheen-tone), transparent);
@@ -52,6 +84,7 @@
   }
 
   :root[data-theme="light"] {
+    --diff-added: #1a7f37;
     --desktop-content-surface: color-mix(in srgb, hsl(var(--secondary)) 26%, var(--desktop-rail));
     --composer-surface-tone: 57%;
     --composer-sheen-tone: 5%;

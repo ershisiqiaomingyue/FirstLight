@@ -37,6 +37,13 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text }: { text: s
       rehypePlugins={[[rehypeHighlight, { detect: false }]]}
       urlTransform={(url) => /^https?:\/\//i.test(url) ? defaultUrlTransform(url) : ""}
       components={{
+        code: ({ children, className }) => {
+          const source = asText(children);
+          const code = <code className={className}>{children}</code>;
+          return source.length > 48 && /[\\/]/.test(source)
+            ? <Tooltip asChild content={source}>{code}</Tooltip>
+            : code;
+        },
         a: ({ href, title, children }) => href
           ? <Tooltip asChild content={title ? `${title} · ${href}` : href}>
             <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
