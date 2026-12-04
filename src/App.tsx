@@ -15,6 +15,7 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewSidebar, setPreviewSidebar] = useState(false);
   const [promptPreview, setPromptPreview] = useState<PromptPreview>(null);
+  const [usagePreview, setUsagePreview] = useState(false);
   const [updatePreview, setUpdatePreview] = useState<UpdatePreview>(null);
   const [removalPreview, setRemovalPreview] = useState<RemovalPrompt | null>(null);
 
@@ -46,6 +47,7 @@ export function App() {
             setPromptPreview(kind);
             if (kind) setSurface("home");
           },
+          onPreviewUsage: () => setUsagePreview(true),
           onPreviewUpdates: (kind) => {
             setPromptPreview(null);
             setUpdatePreview(kind);
@@ -54,7 +56,8 @@ export function App() {
         }}
       />
       <div className="desktop-body">
-        <DesktopNavigation surface={surface} onNavigate={setSurface} />
+        <DesktopNavigation surface={surface} onNavigate={setSurface}
+          usagePreview={usagePreview} onDismissUsagePreview={() => setUsagePreview(false)} />
         <div className="desktop-content-card" data-surface={surface}>
           <main className="desktop-workspace">
             <ConversationPage

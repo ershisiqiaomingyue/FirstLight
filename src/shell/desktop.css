@@ -105,8 +105,12 @@
   color: hsl(var(--foreground));
 }
 
-.desktop-nav-item[data-destination="settings"] {
+.desktop-nav-bottom {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 
 .desktop-workspace {

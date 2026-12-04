@@ -1036,6 +1036,7 @@ dependencies = [
  "acp-core",
  "agent-catalog",
  "os-core",
+ "reqwest 0.12.28",
  "rusqlite",
  "serde",
  "serde_json",

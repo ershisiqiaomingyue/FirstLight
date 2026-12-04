@@ -10,7 +10,6 @@ import { AgentIcon, optionChoices } from "../conversation/pickers";
 import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
 import type { Engine, Option } from "../conversation/types";
 import { agentMode, setAgentMode, subscribeAgentModes } from "./agentMode";
-import type { AgentSurface } from "./agentSurface";
 import { forgetChoice, rememberedChoices, rememberChoice } from "../conversation/enginePrefs";
 import { Spokes } from "./Spokes";
 
@@ -258,13 +257,9 @@ function versionLinesFor(
   engine: Engine,
   installed: boolean,
   versions: AgentVersions | null | undefined,
-  surface: AgentSurface,
 ): string[] {
   if (!installed) {
     return [engine.installKind === "winget" ? "通过 WinGet 安装" : "通过 npm 安装"];
-  }
-  if (surface === "cli" && !engine.cliPath) {
-    return ["命令行 · 未安装"];
   }
   const packages = versions?.packages ?? [];
   if (packages.length === 0) {
@@ -318,12 +313,11 @@ function EngineRow({
 }) {
   const { request, dialog } = useFullAccessConfirm();
   const configurable = (agentOptions ?? []).filter((option) => optionLabels[option.kind] && option.choices.length > 0);
-  const surface: AgentSurface = "chat";
   const canUpdate = canUpdateInApp(engine);
   // 应用落后了就在应用自己的界面里更新：知道远程版本时给一句提示，命令行照旧有更新按钮。
   const appUpdate = installed && Boolean(versions?.updateAvailable) && appRemoteFor(engine, versions) !== null;
   // 卡片里只放版本：装了就一个包一行，没装写安装通道。
-  const versionLines = versionLinesFor(engine, installed, versions, surface);
+  const versionLines = versionLinesFor(engine, installed, versions);
 
   return (
     <li className="px-4 py-3.5">

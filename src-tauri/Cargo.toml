@@ -26,9 +26,10 @@ os-core = { path = "../../core-libs/os-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+reqwest = { version = "0.12", default-features = false }
 rusqlite = { version = "0.39", features = ["bundled"] }
 # 只用来命名 `acp-core::EngineManager::subscribe` 返回的事件通道，以及给事件泵
 # 加超时。真正的运行时是 Tauri 自带的多线程 tokio，不需要自己建。
-tokio = { version = "1", features = ["process", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "process", "sync", "time"] }
 tauri = { version = "2.13.0", features = ["image-png"] }
 tauri-plugin-dialog = "2.9.0"

@@ -5,6 +5,7 @@ import {
   AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Popover, PopoverContent, PopoverTrigger, Tooltip,
 } from "rain-ui";
+import { AgentUsage } from "./AgentUsage";
 import { DebugPanel } from "./DebugPanel";
 
 const destinations = {
@@ -91,7 +92,10 @@ export function DesktopMenu({ surface, onNavigate, onNew, debug }: NavigationPro
   );
 }
 
-export function DesktopNavigation({ surface, onNavigate }: NavigationProps) {
+export function DesktopNavigation({ surface, onNavigate, usagePreview, onDismissUsagePreview }: NavigationProps & {
+  usagePreview: boolean;
+  onDismissUsagePreview: () => void;
+}) {
   return (
     <nav className="desktop-navigation" aria-label="主导航">
       {(["home"] as const).map((id) => (
@@ -107,15 +111,18 @@ export function DesktopNavigation({ surface, onNavigate }: NavigationProps) {
         />
         </Tooltip>
       ))}
-      <Tooltip asChild content="设置">
-      <Button variant="ghost" size="icon" className="desktop-nav-item"
-        data-destination="settings"
-        aria-label="设置"
-        aria-current={surface === "settings" ? "page" : undefined}
-        onClick={() => onNavigate("settings")}
-        icon={<AppIcon name="settings" className="size-[17px]" aria-hidden />}
-      />
-      </Tooltip>
+      <div className="desktop-nav-bottom">
+        <AgentUsage preview={usagePreview} onDismissPreview={onDismissUsagePreview} />
+        <Tooltip asChild content="设置">
+          <Button variant="ghost" size="icon" className="desktop-nav-item"
+            data-destination="settings"
+            aria-label="设置"
+            aria-current={surface === "settings" ? "page" : undefined}
+            onClick={() => onNavigate("settings")}
+            icon={<AppIcon name="settings" className="size-[17px]" aria-hidden />}
+          />
+        </Tooltip>
+      </div>
     </nav>
   );
 }

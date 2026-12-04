@@ -1,6 +1,6 @@
 # FirstLight 工作计划
 
-下一步：设置双栏和搜索已完成。后续用量统计接入真实数据后再补入概览。账号版 Pro 的实际回复仍待余额恢复后复测。
+下一步：已上线导航额度胶囊的 Codex / Claude 查询；用已登录订阅账号复测实时百分比和实体鼠标悬停、键盘退出，再按需接其他智能体。
 
 ## 进度
 - 新建 PLAN.md，运行 `rg -n 下一步 PLAN.md`，已定位当前任务。
@@ -874,3 +874,24 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - 从 Claude 原生后台命令回执声明的已校验任务文件读取实时输出。定向 git diff --check 通过。
 - 后台任务观察器发布运行中的命令输出，等待终态通知确认结束。定向 git diff --check 通过。
 - 命令悬浮窗同步显示运行过程输出。定向 git diff --check 通过。
+
+- 额度任务开始前提交当前工作区：`691880b`；`npm test` 31 项通过，`npm run build` 因本地 Rain UI 类型版本不匹配失败。已读 Orca 的 Codex RPC 和 Claude OAuth 额度实现；首次接入两家，只读当前账号，不复用 Orca 会话或复制上游代码。
+- 新增 `agent_usage.rs`：Codex App Server 与 Claude 本地订阅登录查询、窗口归一化；`rustfmt --edition 2021` 通过。
+- 修改 Cargo.toml：声明 HTTP 重定向控制和 tokio 文件/流 I/O，cargo metadata 返回 0。
+- 修改 lib.rs：额度命令注册；`rg -n agent_usage` 命中模块和命令。
+- 补齐 `agent_usage.rs` 的 Rust 2021 Future 导入，rustfmt 通过；首次 cargo test 报 E0405，已修正并重跑。
+- 新增 AgentUsage.tsx：后台刷新、简要额度、详情和本地预览；TypeScript TSX 语法诊断为空。
+- 新增 agent-usage.css：胶囊、可移入的详情浮层及语义色；PostCSS 解析通过。
+- DesktopChrome.tsx 将额度胶囊放到齿轮上方；rg 命中改动。
+- desktop.css 将额度和齿轮一起对齐底部；rg 命中改动。
+- DebugPanel.tsx 增加额度预览动作；rg 命中改动。
+- App.tsx 串联 Debug 和导航预览；rg 命中改动。
+- 修正 App.tsx 的预览绑定，`rg` 命中状态、事件及参数。
+- 修正 DebugPanel.tsx 的预览绑定，`rg` 命中属性、类型和动作。
+- 修正 DesktopChrome.tsx 胶囊与设置的导航绑定；`rg` 命中导入、属性和组件。
+- 调整 AgentUsage.tsx 焦点离开判断，键盘可以进入滚动区；`rg` 确认只在组合容器处理 blur。
+- design.md 记录额度胶囊的摘要口径、键盘、缺失状态和 Debug 行为；`rg` 命中。Cargo.lock 仅新增 FirstLight 对已锁定 reqwest 0.12 的直接依赖，额度 Rust 测试 2 项通过。
+- package.json / pnpm-lock.yaml 增加 Rain UI 对外类型所需的 class-variance-authority。pnpm 离线安装加包成功，但提示项目未批准 esbuild 安装脚本；TypeScript 按钮类型错误已消失，剩余 AgentSettings.tsx 的旧 CLI 分支报 TS2367。
+- AgentSettings.tsx 删除只允许 ACP chat 后不可达的 CLI 分支，`npm run build` 通过（621 模块，只有 Tailwind 和包体警告）。
+- Windows CUA 后台验收开发构建（PID 34276，窗口 1839644）：胶囊在设置上方；Debug 示例显示 5 小时、7 天、Sonnet 及重置时间，后台点按可退出示例。截图核对周用量 65%（UIA 未返回该数字文本）。实时查询 Codex 返回读取失败，Claude 返回未使用订阅登录；现场无实时数值，实体悬停和键盘未独立回放。已 end_session。
+- 最终验证：前端 `npm test` 31 通过，Rust `cargo test --manifest-path src-tauri/Cargo.toml --lib --offline` 40 通过，`npm run build` 和 `cargo build --manifest-path src-tauri/Cargo.toml --features custom-protocol --offline` 均通过。

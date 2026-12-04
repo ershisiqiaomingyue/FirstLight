@@ -20,6 +20,7 @@ export function DebugPanel({
   promptPreview,
   onPromptPreviewChange,
   onPreviewUpdates,
+  onPreviewUsage,
   onPreviewRemoval,
   onClose,
 }: {
@@ -28,6 +29,7 @@ export function DebugPanel({
   promptPreview: PromptPreview;
   onPromptPreviewChange: (kind: PromptPreview) => void;
   onPreviewUpdates: (kind: NonNullable<UpdatePreview>) => void;
+  onPreviewUsage: () => void;
   onPreviewRemoval: (kind: RemovalPrompt["kind"]) => void;
   onClose: () => void;
 }) {
@@ -198,6 +200,7 @@ export function DebugPanel({
     { label: "删除项目确认", run: () => onPreviewRemoval("project") },
     { label: "删除对话确认", run: () => onPreviewRemoval("conversation") },
     { label: "版本更新", run: () => onPreviewUpdates("list") },
+    { label: "智能体额度", run: onPreviewUsage },
     { label: "更新进度", run: () => onPreviewUpdates("progress") },
   ];
 

@@ -7,6 +7,7 @@
 
 mod agent;
 mod agent_packages;
+mod agent_usage;
 mod app_updates;
 mod claude_transcript;
 mod dsh_models;
@@ -3320,6 +3321,7 @@ pub fn run() {
             refresh_agents,
             install_agent,
             agent_versions,
+            agent_usage::load_agent_usage,
             app_updates::check_app_update,
             app_updates::open_app_release_page,
             network_settings::load_network_settings,
