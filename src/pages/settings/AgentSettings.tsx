@@ -4,6 +4,7 @@ import { AppIcon, Button, Select, Switch, Tooltip } from "rain-ui";
 import { toast } from "sonner";
 import { AnimatedCircularProgressBar } from "../../components/ui/animated-circular-progress-bar";
 import { phasePercent, type UpdatePhase } from "../../shell/updatePhases";
+import { canUpdateInApp } from "../../shell/updateEligibility";
 import { useFullAccessConfirm } from "../conversation/FullAccessDialog";
 import { AgentIcon, optionChoices } from "../conversation/pickers";
 import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
@@ -270,7 +271,17 @@ function EngineRow({
 }) {
   const { request, dialog } = useFullAccessConfirm();
   const configurable = (agentOptions ?? []).filter((option) => optionLabels[option.kind] && option.choices.length > 0);
-  const showRemote = versions?.remote && versions.remote !== versions.local;
+  // 只有真的有更新时才写远程版本：桌面应用的 winget 版本号有时比本地低，箭头会误导。
+  const showRemote = Boolean(versions?.updateAvailable);
+  // 只有命令行能在应用内更新；桌面应用交给它自己的更新机制。
+  const canUpdate = canUpdateInApp(engine);
+  // 第二行只放版本：装了就写本地，有新版本再补远程；没装写安装通道。
+  const local = versions?.local ?? (versions === undefined ? "检测中…" : "版本未知");
+  const versionLine = !installed
+    ? (engine.installKind === "winget" ? "通过 WinGet 安装" : "通过 npm 安装")
+    : showRemote
+      ? `本地 ${local} → 远程 ${versions?.remote}`
+      : `本地 ${local}`;
 
   return (
     <li className="px-4 py-3.5">
@@ -288,19 +299,22 @@ function EngineRow({
         ) : null}
         <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
           <AgentIcon id={engine.id} />
-          <p className="truncate text-sm">{engine.name}</p>
-          <div className="ml-2 flex shrink-0 items-center gap-3 text-xs tabular-nums text-muted-foreground">
-            {installed && <span>本地：{versions?.local ?? (versions === undefined ? "检测中…" : "版本未知")}</span>}
-            {showRemote && <span>远程：{versions.remote}</span>}
+          <div className="min-w-0">
+            <p className="truncate text-sm">{engine.name}</p>
+            <p className="truncate text-xs tabular-nums text-muted-foreground">{versionLine}</p>
           </div>
         </div>
         <div className="relative z-10 flex shrink-0 items-center gap-2">
-          {!installed || versions?.updateAvailable || busy ? (
+          {!installed || busy || (canUpdate && versions?.updateAvailable) ? (
             <Button variant="secondary" size="sm" className="settings-action" disabled={disabled} aria-busy={busy}
               icon={busy ? <AnimatedCircularProgressBar className="size-4" showValue={false} value={phasePercent(phase)} gaugePrimaryColor="hsl(var(--primary))" gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)" /> : undefined}
               onClick={installed ? onUpdate : onInstall}>
               {installed ? (busy ? (phase === "verifying" ? "验证中" : "更新中") : "更新") : (busy ? (phase === "verifying" ? "验证中" : "安装中") : "安装")}
             </Button>
+          ) : versions?.updateAvailable ? (
+            <Tooltip content={`FirstLight 只更新命令行。${engine.name} 是桌面应用，请在它自己的界面里更新。`}>
+              <span tabIndex={0} className="shrink-0 cursor-help text-xs text-muted-foreground">在应用内更新</span>
+            </Tooltip>
           ) : null}
           {engine.supportsChat ? (
             <Switch aria-label={`在对话中启用 ${engine.name}`} checked={agentMode(engine) === "chat"}

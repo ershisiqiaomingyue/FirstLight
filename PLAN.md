@@ -665,3 +665,16 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - 规则写进 AGENTS.md（浮层关闭与带气泡入口的焦点处理）；design.md 更新环尺寸与数字字号。
 - 验证：`npm run build` 通过；`npm test` 19/19；CUA 窗口 141478（pid 30288）在 Debug → 更新进度预览里点「更新 Codex」后出现 32px 环（15%，紫弧 + 灰轨道 + 居中 15），再点关闭按钮，无障碍树里不再有 ToolTip 节点，截图只剩圆形入口按钮。
 - 未验证：键盘关闭后焦点回到入口这条路径（UIA Invoke 不产生 `:focus-visible`，只能按代码路径推断）；真实安装的进度仍未实测。
+
+## 只更新 CLI、按通道并行（2026-12-05）
+
+- 需求口径（用户）：只更新 CLI，桌面应用不代为更新，只提示用户自己去更新；同时问过能否并行，选定「按通道并行（npm 一条队列、winget 一条队列，各自内部串行）」。
+- `src/shell/updateEligibility.ts`（新）收口判定 `canUpdateInApp`：npm 装的恒可更新；winget 装的只有探测到 CLI 且没有桌面目录时（Qoder 的 CLI 变体）可更新；探测到桌面应用一律 false。设置页和右下角面板都调它。
+- `src/shell/updateQueue.ts`（新）`nextToStart(state)`：一条通道一轮只放一个任务，同通道串行；`installing`/`verifying` 都算占用通道；`paused`/`preparing` 不自动起。
+- `src/shell/StartupUpdates.tsx`：worker 组装条目时带上 `updatable`，不可更新的行在按钮位显示「在应用内更新」提示（带 Tooltip，键盘可聚焦），不再给更新/暂停按钮；调度改走 `nextToStart`，两条通道可同时各跑一个。
+- `src/pages/settings/AgentSettings.tsx`：同一判定决定按钮位；标题行改两行（名称 / 版本），远程版本只有真的更新时才写，修掉 Grok CLI 和 WorkBuddy 那种「本地比远程新」的倒退箭头。
+- `src-tauri/src/agent_packages.rs`：`updating_cli_only` 后端兜底——更新请求落在桌面应用上直接返回「这是桌面应用，请在它自己的界面里更新。」，绕过界面直接 invoke 也过不去；补 5 条单测（ZCode 桌面拒更新、Codex CLI 放行、Qoder 仅 CLI 放行、Qoder CLI+桌面拒绝、探测不到按放行）。
+- 测试：`tests/updateQueue.test.mts` 5 条、`tests/updateEligibility.test.mts` 3 条，挂进 `package.json` 的 `test`。
+- `AGENTS.md` 记规则：只更新 CLI、判定单点写在 `updateEligibility.ts`、按通道并行不改全局单队列、远程不比本地新时不画箭头；`design.md` 同步两行行型、两种环尺寸（面板 `size-8` 带百分比 / 设置按钮 `size-4` 不带数字）和桌面应用只提示。
+- 验证：`npm run build` 通过；`npm test` 27/27；`cargo test --manifest-path src-tauri\Cargo.toml --lib` 27/27；`cargo test --manifest-path crates\Cargo.toml` 34 + 6 + 9 全过；`git diff --check` 无输出。CUA 开发版窗口 pid 37240 / window_id 600204：点「重新检测」后 Grok CLI 只写「本地 2.0.7」、WorkBuddy 只写「本地 5.11.3」（不再出现倒退箭头），Qoder、ZCode 行显示「在应用内更新」，Claude Code、Gemini CLI 仍有「更新」按钮；右下角面板四行与设置页一致（Screenshot：`%TEMP%\fl-agents-final.png`、`%TEMP%\fl-panel-open.png`）。
+- 未验证与已知缺口：真实 npm / winget 更新本轮没触发（不去动用户已装环境），所以「桌面应用被拒更新」只有单测覆盖、没有真机请求；Codex 行显示「本地 版本未知」——本机只有 `AppData\Local\Programs\Codex++` 这个 GUI 程序，PATH 和常见 npm/pnpm 全局目录里都没有 `codex.cmd`，取不到版本号，非本轮引入；安装探针曾全局装 `opencode-ai`，需要时 `npm uninstall -g opencode-ai` 清掉。

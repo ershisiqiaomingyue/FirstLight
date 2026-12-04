@@ -167,6 +167,25 @@ fn channel(entry: &AgentEntry, presence: Option<&AgentPresence>) -> InstallMetho
     entry.install
 }
 
+/// 应用内更新只覆盖命令行。
+///
+/// winget 通道里带桌面应用的条目升级的是应用本身（Grok、WorkBuddy、Qoder、ZCode），
+/// 它有自己的安装包与重启流程，后台静默升级会把用户正在用的应用换掉，交给应用自己更新。
+/// npm 通道装的就是命令行；首次安装不受这条限制。
+fn updating_cli_only(update: bool, entry: &AgentEntry, presence: Option<&AgentPresence>) -> bool {
+    if !update {
+        return true;
+    }
+    match presence {
+        // 还没装过就谈不上更新，让安装流程去处理。
+        None => true,
+        Some(presence) => match channel(entry, Some(presence)) {
+            InstallMethod::Npm { .. } => true,
+            InstallMethod::Winget { .. } => presence.cli.is_some() && presence.app.is_none(),
+        },
+    }
+}
+
 pub async fn versions(
     entry: &AgentEntry,
     presence: Option<&AgentPresence>,
@@ -227,17 +246,34 @@ pub async fn versions(
     }
 }
 
+/// 安装通道内的串行锁：npm 写的是同一个全局 prefix，winget 的安装程序本身互斥，
+/// 同一条通道里同时跑两次会互相踩。
+static NPM_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static WINGET_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn install(
     entry: &AgentEntry,
     presence: Option<&AgentPresence>,
     paths: &StoragePaths,
     update: bool,
 ) -> Result<(), String> {
-    static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = INSTALL
-        .try_lock()
-        .map_err(|_| "已有智能体安装或更新正在进行。".to_string())?;
-    let command = match channel(entry, presence) {
+    // 只更新命令行。桌面应用有自己的升级流程（重新拉安装包、签名校验、重启），
+    // 在后台静默跑一遍 winget 会把用户正在用的应用换掉，所以这里直接挡回去。
+    if !updating_cli_only(update, entry, presence) {
+        return Err("这是桌面应用，请在它自己的界面里更新。".into());
+    }
+    // 锁按通道分：同通道排队，两条通道之间并行。这里等锁而不是拒绝，
+    // 一次点好几个更新时第二个只会排队，不会报错。
+    let method = channel(entry, presence);
+    if matches!(method, InstallMethod::Winget { .. }) && !cfg!(windows) {
+        return Err("这个智能体的应用内安装需要 Windows 和 WinGet。".into());
+    }
+    let queue = match method {
+        InstallMethod::Npm { .. } => &NPM_INSTALL,
+        InstallMethod::Winget { .. } => &WINGET_INSTALL,
+    };
+    let _guard = queue.lock().await;
+    let command = match method {
         InstallMethod::Npm { packages } => {
             let npm =
                 acp_core::resolve_program("npm").map_err(|_| "找不到 npm，请先安装 Node.js。")?;
@@ -278,7 +314,19 @@ pub async fn install(
 
 #[cfg(test)]
 mod tests {
-    use super::{has_update, winget_versions};
+    use super::{has_update, updating_cli_only, winget_versions};
+    use std::path::PathBuf;
+
+    use agent_catalog::{find as find_entry, AgentPresence};
+
+    fn presence(cli: Option<&str>, app: Option<&str>) -> AgentPresence {
+        AgentPresence {
+            id: "probe",
+            cli: cli.map(PathBuf::from),
+            missing: Vec::new(),
+            app: app.map(PathBuf::from),
+        }
+    }
 
     #[test]
     fn zcode_uses_the_exact_winget_package_and_its_available_version() {
@@ -301,5 +349,28 @@ mod tests {
         assert!(has_update("4.1.2-beta.1", "4.1.2"));
         assert!(!has_update("4.1.2", "4.0.0"));
         assert!(!has_update("4.1.2.0", "4.1.2"));
+    }
+
+    #[test]
+    fn only_command_lines_are_updated_in_app() {
+        let zcode = find_entry("zcode").expect("zcode 在目录里");
+        let codex = find_entry("codex").expect("codex 在目录里");
+        let qoder = find_entry("qoder").expect("qoder 在目录里");
+        let app = presence(None, Some(r"C:\Users\me\AppData\Local\Programs\ZCode"));
+        let cli = presence(Some(r"C:\nvm4w\nodejs\codex.cmd"), None);
+
+        // 桌面应用：首次安装照旧，更新交回应用自己。
+        assert!(updating_cli_only(false, zcode, Some(&app)));
+        assert!(!updating_cli_only(true, zcode, Some(&app)));
+        // 命令行：照常更新。
+        assert!(updating_cli_only(true, codex, Some(&cli)));
+        // Qoder 只有命令行时走 QoderCLI 包；装上桌面应用后同样交回应用。
+        assert!(updating_cli_only(true, qoder, Some(&cli)));
+        assert!(!updating_cli_only(true, qoder, Some(&presence(
+            Some(r"C:\nvm4w\nodejs\qoder.cmd"),
+            Some(r"C:\Users\me\AppData\Local\Programs\Qoder"),
+        ))));
+        // 什么也没检测到时没有「更新」可谈，不挡安装流程。
+        assert!(updating_cli_only(true, zcode, None));
     }
 }

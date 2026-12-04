@@ -6,9 +6,15 @@ import { AnimatedCircularProgressBar } from "../components/ui/animated-circular-
 import { installAgent, loadSnapshot, readAgentVersions } from "../pages/conversation/api";
 import { AgentIcon } from "../pages/conversation/pickers";
 import { phasePercent, type UpdatePhase } from "./updatePhases";
+import { canUpdateInApp } from "./updateEligibility";
+import { nextToStart } from "./updateQueue";
 
 type VersionChange = { local: string; remote: string };
-type AgentUpdate = VersionChange & { id: string; name: string };
+/**
+ * channel 是后端的安装通道（npm / winget）。同通道一次只跑一个安装，两条通道之间并行。
+ * updatable 由 canUpdateInApp 决定：应用内只更新命令行，桌面应用只提示用户去应用里更新。
+ */
+type AgentUpdate = VersionChange & { id: string; name: string; channel: string; updatable: boolean };
 type Updates = { app: VersionChange | null; agents: AgentUpdate[] };
 export type UpdatePreview = "list" | "progress" | null;
 type UpdateJob = { agent: AgentUpdate; phase: UpdatePhase; ready: boolean };
@@ -16,8 +22,9 @@ type UpdateJob = { agent: AgentUpdate; phase: UpdatePhase; ready: boolean };
 const previewUpdates: Updates = {
   app: { local: "0.1.0", remote: "0.2.0" },
   agents: [
-    { id: "codex", name: "Codex", local: "1.0.0", remote: "1.1.0" },
-    { id: "dsh", name: "DeepSeek Harness", local: "1.0.0", remote: "1.1.0" },
+    { id: "codex", name: "Codex", local: "1.0.0", remote: "1.1.0", channel: "npm", updatable: true },
+    { id: "dsh", name: "DeepSeek Harness", local: "1.0.0", remote: "1.1.0", channel: "npm", updatable: true },
+    { id: "workbuddy", name: "WorkBuddy", local: "2.0.0", remote: "2.1.0", channel: "winget", updatable: false },
   ],
 };
 
@@ -30,10 +37,13 @@ async function checkInstalledAgents(): Promise<AgentUpdate[]> {
   async function worker() {
     while (next < installed.length) {
       const index = next++;
-      const { id, name } = installed[index];
+      const { id, name, installKind, cliPath, appPath } = installed[index];
       const versions = await readAgentVersions(id).catch(() => null);
       if (versions?.updateAvailable && versions.local && versions.remote) {
-        results[index] = { id, name, local: versions.local, remote: versions.remote };
+        results[index] = {
+          id, name, channel: installKind, updatable: canUpdateInApp({ installKind, cliPath, appPath }),
+          local: versions.local, remote: versions.remote,
+        };
       }
     }
   }
@@ -57,10 +67,11 @@ export function StartupUpdates({ preview, onDismissPreview }: {
   const [availableUpdates, setUpdates] = useState<Updates>();
   const [panel, setPanel] = useState<"auto" | "open" | "minimized" | "dismissed">("auto");
   const [previewMinimized, setPreviewMinimized] = useState(false);
-  const [job, setJob] = useState<UpdateJob>();
+  const [jobs, setJobs] = useState<UpdateJob[]>([]);
   const [demo, setDemo] = useState<{ id: string; progress: number; paused: boolean }>();
   const launcher = useRef<HTMLButtonElement>(null);
-  const activeJob = useRef<UpdateJob>();
+  // 任务表的权威副本。队列推进要在同一个 tick 里读到刚写下的阶段，state 拿不到。
+  const activeJobs = useRef<UpdateJob[]>([]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -104,17 +115,29 @@ export function StartupUpdates({ preview, onDismissPreview }: {
     if (keyboard) requestAnimationFrame(() => launcher.current?.focus());
   }
 
-  function changeJob(next?: UpdateJob) {
-    activeJob.current = next;
-    setJob(next);
+  function commitJobs(next: UpdateJob[]) {
+    activeJobs.current = next;
+    setJobs(next);
+  }
+
+  function patchJob(id: string, patch: Partial<UpdateJob>) {
+    commitJobs(activeJobs.current.map((job) => job.agent.id === id ? { ...job, ...patch } : job));
+  }
+
+  /**
+   * 放行排队中的任务。同一条安装通道一次只跑一个（后端也按通道加锁），
+   * 两条通道各跑各的，所以一次点好几个更新时会两两并行。
+   */
+  function pump() {
+    for (const job of nextToStart(activeJobs.current)) void runInstaller(job);
   }
 
   async function runInstaller(current: UpdateJob) {
     const { agent } = current;
-    changeJob({ ...current, phase: "installing" });
+    patchJob(agent.id, { phase: "installing" });
     try {
       await installAgent(agent.id, true);
-      changeJob({ ...current, phase: "verifying" });
+      patchJob(agent.id, { phase: "verifying" });
       const versions = await readAgentVersions(agent.id).catch(() => null);
       if (versions?.updateAvailable && versions.local && versions.remote) {
         const { local, remote } = versions;
@@ -129,7 +152,8 @@ export function StartupUpdates({ preview, onDismissPreview }: {
     } catch (reason) {
       toast.error(`${agent.name} 更新失败`, { description: String(reason) });
     } finally {
-      changeJob();
+      commitJobs(activeJobs.current.filter((job) => job.agent.id !== agent.id));
+      pump();
     }
   }
 
@@ -138,30 +162,43 @@ export function StartupUpdates({ preview, onDismissPreview }: {
       setDemo({ id: agent.id, progress: 0, paused: false });
       return;
     }
-    if (Boolean(activeJob.current)) return;
-    changeJob({ agent, phase: "preparing", ready: false });
+    if (activeJobs.current.some((job) => job.agent.id === agent.id)) return;
+    commitJobs([...activeJobs.current, { agent, phase: "preparing", ready: false }]);
     const latest = await readAgentVersions(agent.id).catch(() => null);
-    const current = activeJob.current;
-    if (!current || current.agent.id !== agent.id) return;
+    const current = activeJobs.current.find((job) => job.agent.id === agent.id);
+    if (!current) return;
     if (latest?.local && latest.remote && !latest.updateAvailable) {
+      commitJobs(activeJobs.current.filter((job) => job.agent.id !== agent.id));
       setUpdates((available) => available && {
         ...available, agents: available.agents.filter((entry) => entry.id !== agent.id),
       });
-      changeJob();
       toast.info(`${agent.name} 已是最新版本`);
       return;
     }
-    if (current.phase === "paused") changeJob({ ...current, ready: true });
-    else void runInstaller(current);
+    // 核对完版本先排队，由 pump 按通道放行；通道空着才会立刻开装。
+    if (current.phase === "paused") patchJob(agent.id, { ready: true });
+    else {
+      patchJob(agent.id, { phase: "waiting", ready: true });
+      pump();
+    }
   }
 
-  function togglePause() {
-    const current = activeJob.current;
-    if (current?.phase === "preparing") changeJob({ ...current, phase: "paused" });
-    if (current?.phase === "paused") {
-      if (current.ready) void runInstaller(current);
-      else changeJob({ ...current, phase: "preparing" });
+  function togglePause(id: string) {
+    const job = activeJobs.current.find((entry) => entry.agent.id === id);
+    if (!job) return;
+    if (job.phase === "preparing" || job.phase === "waiting") {
+      patchJob(id, { phase: "paused" });
+      return;
     }
+    if (job.phase !== "paused") return;
+    if (!job.ready) {
+      // 版本还没核对完就暂停了：重新走一遍，否则任务会永远停在「核对版本」。
+      commitJobs(activeJobs.current.filter((entry) => entry.agent.id !== id));
+      void updateAgent(job.agent);
+      return;
+    }
+    patchJob(id, { phase: "waiting" });
+    pump();
   }
 
   if (!expanded) return (
@@ -212,10 +249,10 @@ export function StartupUpdates({ preview, onDismissPreview }: {
           </UpdateRow>}
           {updates?.agents.map((agent) => {
             const simulated = preview && demo?.id === agent.id ? demo : undefined;
-            const real = !preview && job?.agent.id === agent.id ? job : undefined;
+            const real = preview ? undefined : jobs.find((job) => job.agent.id === agent.id);
             const running = Boolean(simulated || real);
             const paused = simulated ? simulated.paused : real?.phase === "paused";
-            const canPause = Boolean(simulated || real?.phase === "preparing" || paused);
+            const canPause = Boolean(simulated || real && (real.phase === "preparing" || real.phase === "waiting" || paused));
             const complete = simulated ? simulated.progress >= 100 : false;
             const status = simulated
               ? complete ? "更新完成" : paused ? "已暂停" : `下载中 ${simulated.progress}%`
@@ -228,19 +265,23 @@ export function StartupUpdates({ preview, onDismissPreview }: {
                 gaugePrimaryColor={paused ? "hsl(var(--muted-foreground))" : "hsl(var(--primary))"}
                 gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)"
               />}
-              {running && !complete ? (
+              {!agent.updatable ? (
+                <Tooltip content={`FirstLight 只更新命令行。${agent.name} 是桌面应用，请在它自己的界面里更新。`}>
+                  <span tabIndex={0} className="shrink-0 cursor-help text-xs text-muted-foreground">在应用内更新</span>
+                </Tooltip>
+              ) : running && !complete ? (
                 <Tooltip asChild content={canPause ? `${action}更新` : "安装程序接管后无法安全暂停"}>
                   <span className="inline-flex shrink-0" tabIndex={canPause ? undefined : 0}>
                     <Button type="button" variant={paused ? "secondary" : "destructive"} size="sm" disabled={!canPause}
                       aria-label={`${action}更新 ${agent.name}`}
-                      onClick={simulated ? () => setDemo({ ...simulated, paused: !paused }) : togglePause}>
+                      onClick={simulated ? () => setDemo({ ...simulated, paused: !paused }) : () => togglePause(agent.id)}>
                       {action}
                     </Button>
                   </span>
                 </Tooltip>
               ) : (
                 <Button type="button" variant="secondary" size="sm"
-                  disabled={preview ? Boolean(demo && demo.id !== agent.id && demo.progress < 100) : Boolean(job)}
+                  disabled={preview ? Boolean(demo && demo.id !== agent.id && demo.progress < 100) : Boolean(real)}
                   aria-label={`更新 ${agent.name}`}
                   onClick={() => void updateAgent(agent)}>更新</Button>
               )}
@@ -280,6 +321,7 @@ function UpdateRow({ name, change, mark, children }: {
 }
 
 function phaseLabel(phase?: UpdatePhase): string | null {
+  if (phase === "waiting") return "等待同通道的安装结束";
   if (phase === "preparing") return "正在核对版本";
   if (phase === "installing") return "安装程序运行中";
   if (phase === "verifying") return "正在验证安装结果";
