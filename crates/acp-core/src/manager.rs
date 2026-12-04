@@ -396,9 +396,6 @@ impl EngineManager {
         permission_policy: PermissionPolicy,
     ) -> AcpResult<SessionView> {
         let running = self.running(engine_id).await?;
-        if !running.info.supports_session_restore() {
-            return Err(AcpError::UnsupportedCapability("session/resume".into()));
-        }
         // 这条会话在本进程里还活着:别再发恢复请求。
         // DSH 对活着的会话回 `-32602 Invalid params: session is already active`,
         // 而它的上下文本来就在,直接复用缓存即可(和 new_session 的复用分支同理)。
@@ -427,6 +424,9 @@ impl EngineManager {
                     can_resume: running.info.supports_session_restore(),
                 });
             }
+        }
+        if !running.info.supports_session_restore() {
+            return Err(AcpError::UnsupportedCapability("session/resume".into()));
         }
         let connection = running.shared.connection.read().await.clone();
         let Some(connection) = connection else {

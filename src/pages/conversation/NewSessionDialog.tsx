@@ -35,7 +35,7 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
   preferredEngine?: string;
   engines: Engine[];
   onClose: () => void;
-  onStart: (choice: { engineId: string; optionPrefs: Record<string, string> }) => void;
+  onStart: (choice: { engineId: string; optionPrefs: Record<string, string>; options: Option[] }) => void;
 }) {
   const [selectedEngine, setSelectedEngine] = useState("");
   const [result, setResult] = useState<{ engineId: string; options?: Option[]; error?: string }>();
@@ -83,7 +83,7 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
 
   function start() {
     if (!engine) return;
-    onStart({ engineId: engine.id, optionPrefs });
+    onStart({ engineId: engine.id, optionPrefs, options: options ?? [] });
   }
 
   return (
@@ -124,7 +124,7 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
                   });
                 }}
                 aria-label={`选择${option.id === "permission" ? "权限" : kindLabel[option.kind] ?? option.name}`}
-                className="w-full"
+                className="new-session-dialog-select w-full"
               />
             </div>
           ))}
@@ -138,7 +138,7 @@ export function NewSessionDialog({ project, projectLabel, preferredEngine, engin
         {dialog}
         <div className="mt-6 flex items-center justify-end gap-2">
           <Button variant="danger" size="sm" onClick={onClose}>取消</Button>
-          <Button size="sm" disabled={!engine} onClick={start}>开始对话</Button>
+          <Button variant="secondary" size="sm" disabled={!engine} onClick={start}>开始对话</Button>
         </div>
       </DialogContent>
     </Dialog>

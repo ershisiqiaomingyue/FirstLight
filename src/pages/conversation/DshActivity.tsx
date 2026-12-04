@@ -240,13 +240,14 @@ export function DshActivity({ conversationId, connected, childId, feed }: Props 
   if (!hasRecords && !error) {
     return childId ? <p className="text-muted-foreground">等待子会话记录</p> : null;
   }
-  if ((!activity.reasoning || childId) && !activity.jobs.length && !error) return null;
+  const reasoning = childId ? "" : activity.reasoning?.trimEnd();
+  if (!reasoning && !activity.jobs.length && !error) return null;
   return (
-    <UICard className="my-2 space-y-2 p-3 text-sm">
+    <UICard className="dsh-activity-card my-2 space-y-2 p-3 text-sm">
       {error && <p role="alert">Harness 活动读取失败 · {error}</p>}
-      {!childId && activity.reasoning && <details open>
+      {reasoning && <details open>
         <summary>思考中</summary>
-        <div className="fl-thought-text">{activity.reasoning}</div>
+        <div className="fl-thought-text">{reasoning}</div>
       </details>}
       {activity.jobs.map((job) => <details key={job.id} className="overflow-hidden">
         <summary>{job.title} · {connected && job.status === "running" ? "后台运行" : ({ completed: "已完成", killed: "已停止", failed: "失败", stopping: "停止中", disconnected: "连接已断开", running: "连接已断开" }[job.status] ?? job.status)}</summary>

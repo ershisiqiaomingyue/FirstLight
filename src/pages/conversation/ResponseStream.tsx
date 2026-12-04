@@ -54,5 +54,5 @@ export function ResponseStream({ text, plain = false }: { text: string; plain?: 
   }, [text]);
 
   const current = text.startsWith(displayed) ? displayed : text;
-  return plain ? <>{current}</> : <MessageMarkdown text={current} />;
+  return plain ? <>{current.trimEnd()}</> : <MessageMarkdown text={current} />;
 }

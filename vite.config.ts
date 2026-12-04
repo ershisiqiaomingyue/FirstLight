@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
+  cacheDir: ".cache/vite",
   server: {
     port: 1470,
     strictPort: true,
@@ -15,6 +16,10 @@ export default defineConfig({
     },
   },
   envPrefix: ["VITE_", "TAURI_"],
+  optimizeDeps: {
+    // 参考实现和临时探针 HTML 不属于应用入口，避免 Vite 扫描 tmp/ 下的整棵仓库。
+    entries: ["index.html"],
+  },
   build: {
     target: "es2022",
     sourcemap: false,

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AppIcon, Button, ContextUsageRing, Tooltip } from "rain-ui";
 import { toast } from "sonner";
 import {
@@ -19,7 +19,7 @@ import {
 } from "./api";
 import { Composer } from "./Composer";
 import { ConversationHeader } from "./ConversationHeader";
-import { ConversationEmptyState, ConversationThread } from "./ConversationThread";
+import { CommandTaskDetails, ConversationEmptyState, ConversationThread } from "./ConversationThread";
 import { DshActivity, dshChildMessages, dshChildName, dshChildStatus, useDshActivity, type DshChild } from "./DshActivity";
 import { FilePreviewResizeHandle } from "./FilePreviewResizeHandle";
 import { FilePreviewPane } from "./FilePreviewPane";
@@ -36,7 +36,7 @@ import { StatusPill } from "./StatusPill";
 import { TurnElapsed } from "./TurnElapsed";
 import { chatEngines, subscribeAgentModes } from "../settings/agentMode";
 import { surfaceFor } from "../settings/agentSurface";
-import type { Inquiry, Permission, PromptPreview, Session, Snapshot } from "./types";
+import type { ChatMessage, Inquiry, Option, Permission, PromptPreview, Session, Snapshot } from "./types";
 import "./conversation.css";
 
 /** 侧栏的「项目」是用户自己打开的目录，跟会话无关，所以自己存一份。 */
@@ -120,7 +120,8 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
   const [composerWidth, setComposerWidth] = useState(loadComposerWidth);
   const [resizing, setResizing] = useState(false);
   const stopColumnDrag = useRef<(() => void) | null>(null);
-  const refreshedDshSessions = useRef(new Set<string>());
+  const refreshedSessionOptions = useRef(new Set<string>());
+  const [loadingOptionsSession, setLoadingOptionsSession] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [workspace, setWorkspace] = useState("");
   const [openedProjects, setOpenedProjects] = useState<string[]>(loadProjects);
@@ -130,8 +131,9 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
   const [showLatest, setShowLatest] = useState(false);
   const [engineId, setEngineId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [stoppingBackground, setStoppingBackground] = useState<string>();
   /** 目录行 `+` 选好的智能体与档位，等第一条消息发出去才真正建会话。 */
-  const [pending, setPending] = useState<{ engineId: string; optionPrefs: Record<string, string> } | null>(null);
+  const [pending, setPending] = useState<{ engineId: string; optionPrefs: Record<string, string>; options: Option[] } | null>(null);
   const [newSessionProject, setNewSessionProject] = useState<string | null>(null);
   const [openFile, setOpenFile] = useState<FileChange | null>(null);
   const [previewVisible, setPreviewVisible] = useState(false);
@@ -141,6 +143,8 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
     { kind: "project"; path: string; name: string } | null
   >(null);
   const submissionInFlight = useRef(false);
+  const submissionRequest = useRef<{ text: string; id: string } | null>(null);
+  const submittedDraft = useRef<string | null>(null);
   const skipSave = useRef(true);
   const scroller = useRef<HTMLDivElement>(null);
   const readingColumn = useRef<HTMLDivElement>(null);
@@ -171,10 +175,35 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
     ? dshFeed.activity.children.find((child) => child.id === childSelection.child.id) ?? childSelection.child
     : undefined;
   const selectedChildId = selectedChild?.id;
-  const childFeed = useDshActivity(active && selectedChildId ? session?.id : undefined,
+  const claudeChild = session?.engineId === "claude" && selectedChildId
+    ? session.messages.find(({ tool }) => tool?.callId === selectedChildId)?.tool : undefined;
+  const [claudeHistory, setClaudeHistory] = useState<{ key: string; messages: ChatMessage[]; error?: string }>();
+  const claudeHistoryKey = claudeChild && session ? `${session.id}:${claudeChild.callId}` : undefined;
+  const claudeChildRunning = claudeChild?.state === "running";
+  useEffect(() => {
+    if (!active || !claudeHistoryKey || !session?.id || !selectedChildId) return;
+    let disposed = false;
+    let timer: number | undefined;
+    async function read() {
+      try {
+        const messages = await invoke<ChatMessage[]>("claude_child_messages", {
+          conversationId: session?.id, callId: selectedChildId,
+        });
+        if (!disposed) setClaudeHistory({ key: claudeHistoryKey!, messages });
+      } catch (reason) {
+        if (!disposed) setClaudeHistory({ key: claudeHistoryKey!, messages: [], error: String(reason) });
+      }
+      if (!disposed && claudeChildRunning) timer = window.setTimeout(read, 1500);
+    }
+    void read();
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [active, claudeHistoryKey, claudeChildRunning, session?.id, selectedChildId]);
+  const childFeed = useDshActivity(active && selectedChildId && session?.dshSessionId ? session.id : undefined,
     session?.connected ?? false, selectedChildId, session?.dshSessionId);
-  const childMessages = useMemo(() => dshChildMessages(childFeed.activity), [childFeed.activity]);
-  const childStatus = childFeed.activity.turnStatus ?? selectedChild?.status;
+  const dshMessages = useMemo(() => dshChildMessages(childFeed.activity), [childFeed.activity]);
+  const childHistory = claudeHistory?.key === claudeHistoryKey ? claudeHistory : undefined;
+  const childMessages = claudeChild ? childHistory?.messages ?? [] : dshMessages;
+  const childStatus = claudeChild?.state ?? childFeed.activity.turnStatus ?? selectedChild?.status;
   const [stoppingChild, setStoppingChild] = useState<string>();
   const childRunning = Boolean(session?.connected && childStatus === "running");
   const childPhase = childRunning
@@ -215,20 +244,51 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
     setChildSelection({ sessionId: session.id, child });
   }
   useEffect(() => { setOpenFile(null); }, [session?.id]);
-  useEffect(() => {
-    if (!active || !session || session.engineId !== "dsh" || refreshedDshSessions.current.has(session.id)) return;
-    const conversationId = session.id;
-    refreshedDshSessions.current.add(conversationId);
-    void refreshSessionOptions(conversationId).catch((reason: unknown) => {
-      refreshedDshSessions.current.delete(conversationId);
+  const loadSessionOptions = useCallback(async (conversationId: string, retry = false) => {
+    if (retry) refreshedSessionOptions.current.delete(conversationId);
+    if (refreshedSessionOptions.current.has(conversationId)) return;
+    refreshedSessionOptions.current.add(conversationId);
+    setLoadingOptionsSession(conversationId);
+    setError(null);
+    try {
+      await refreshSessionOptions(conversationId);
+    } catch (reason) {
+      refreshedSessionOptions.current.delete(conversationId);
       setError(reason instanceof Error ? reason.message : String(reason));
-    });
-  }, [active, session?.id, session?.engineId]);
+    } finally {
+      setLoadingOptionsSession((current) => current === conversationId ? null : current);
+    }
+  }, []);
+  useEffect(() => {
+    if (!active || !session) return;
+    const hasUsableModel = session.options.some((option) =>
+      option.kind === "model" && option.choices.length > 0,
+    );
+    if (session.engineId !== "dsh" && hasUsableModel) return;
+    void loadSessionOptions(session.id);
+  }, [active, loadSessionOptions, session?.id, session?.engineId, session?.options]);
   const notice = session?.notice;
   const mode = session?.options.find((option) => option.kind === "mode");
+  const pendingMode = pending?.options.find((option) => option.kind === "mode");
+  const composerMode = session ? mode : pendingMode ? {
+    ...pendingMode,
+    current: pending?.optionPrefs[pendingMode.id] ?? pendingMode.current,
+  } : undefined;
   const model = session?.options.find((option) => option.kind === "model");
   const effort = session?.options.find((option) => option.kind === "effort");
-  const controlsDisabled = !!session && isTurnRunning(session.phase);
+  const backgroundBusy = session?.engineId === "claude" && (session.backgroundToolMessageIds?.length ?? 0) > 0;
+  const backgroundOnly = backgroundBusy && !session?.turnId;
+  const composerPhase = backgroundOnly
+    ? stoppingBackground === session?.id ? "cancelling" : "tool"
+    : session?.phase;
+  const controlsDisabled = !!composerPhase && isTurnRunning(composerPhase);
+  const backgroundTasks = session?.engineId === "claude" ? session.messages.flatMap(({ tool }) => {
+    if (!tool?.backgroundAgentTitle) return [];
+    const outcome = tool.state === "running" ? "运行中" : tool.state === "completed" ? "已完成"
+      : tool.state === "failed" ? "失败" : tool.state === "cancelled" ? "已停止" : "状态未确认";
+    return [{ id: tool.callId, name: tool.backgroundAgentTitle, status: tool.state, outcome,
+      kind: tool.backgroundTaskKind ?? (tool.command ? "command" : "subagent") }];
+  }) : [];
   // 关掉启用开关后，智能体不再出现在新对话选择器里。
   const engines = chatEngines(snapshot?.engines ?? []);
 
@@ -255,6 +315,15 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
     setDraft(session?.draft ?? "");
   }, [session?.id]);
 
+  // 后端在引擎错误或连接中断时会恢复持久化草稿；只在编辑框为空时回填，避免覆盖用户正在输入的内容。
+  useEffect(() => {
+    if (session && submittedDraft.current !== null) {
+      if (session.draft === submittedDraft.current) return;
+      submittedDraft.current = null;
+    }
+    if (session?.draft && !draft) setDraft(session.draft);
+  }, [session?.draft, draft]);
+
   useEffect(() => {
     if (!session) return;
     if (skipSave.current) {
@@ -279,8 +348,8 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
     return () => window.clearTimeout(timer);
   }, [canPrewarm, prewarmEngineId]);
 
-  const orb = session ? visibleOrb(session.phase, session.orb) : null;
-  const canSend = draft.trim().length > 0 && !submitting && !(session && isTurnRunning(session.phase));
+  const orb = session && composerPhase ? visibleOrb(composerPhase, backgroundOnly ? "working" : session.orb) : null;
+  const canSend = draft.trim().length > 0 && !submitting && !controlsDisabled;
 
   useEffect(() => {
     try {
@@ -424,6 +493,12 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
     submissionInFlight.current = true;
     setSubmitting(true);
     setError(null);
+    const text = draft.trim();
+    const request = submissionRequest.current;
+    const requestId = request?.text === text ? request.id : crypto.randomUUID();
+    submissionRequest.current = { text, id: requestId };
+    submittedDraft.current = draft;
+    setDraft("");
     try {
       // 空路径由后端解析为当前通道的默认工作区。
       const targetWorkspace = session ? undefined : workspace.trim() || undefined;
@@ -433,8 +508,8 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
         if (option.current) kept[option.id] = option.current;
       }
       const next = await submitTurn({
-        requestId: crypto.randomUUID(),
-        text: draft.trim(),
+        requestId,
+        text,
         conversationId: session?.id,
         workspace: targetWorkspace ?? undefined,
         engineId: session ? undefined : targetEngine || undefined,
@@ -446,11 +521,13 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
           : pending?.optionPrefs ?? { ...kept, ...rememberedChoices(targetEngine) },
       });
       setSnapshot(next);
+      if (submissionRequest.current?.id === requestId) submissionRequest.current = null;
       setPending(null);
       const created = session?.id ?? next.sessions[0]?.id ?? null;
       onSelect(created);
-      setDraft((current) => current === draft ? "" : current);
     } catch (reason) {
+      submittedDraft.current = null;
+      setDraft((current) => current.length === 0 ? draft : current);
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       submissionInFlight.current = false;
@@ -459,11 +536,19 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
   }
 
   async function stop() {
-    if (!session?.turnId) return;
+    if (!session || (!session.turnId && !backgroundOnly) || stoppingBackground === session.id) return;
+    if (backgroundOnly) setStoppingBackground(session.id);
     try {
-      setSnapshot(await cancelTurn(session.id, session.turnId));
+      const result = await cancelTurn(session.id, session.turnId ?? null);
+      if (backgroundOnly) {
+        toast.info("已请求停止后台任务，正在等待引擎确认");
+      } else {
+        setSnapshot(result);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (backgroundOnly) setStoppingBackground(undefined);
     }
   }
 
@@ -583,11 +668,11 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
         preferredEngine={pending?.engineId ?? engineId}
         engines={engines}
         onClose={() => setNewSessionProject(null)}
-        onStart={({ engineId: chosen, optionPrefs }) => {
+        onStart={({ engineId: chosen, optionPrefs, options }) => {
           const target = newSessionProject;
           setNewSessionProject(null);
           if (!target) return;
-          setPending({ engineId: chosen, optionPrefs });
+          setPending({ engineId: chosen, optionPrefs, options });
           setWorkspace(target);
           if (target !== defaultWorkspace) setOpenedProjects((paths) => (paths.includes(target) ? paths : [...paths, target]));
           openConversation(null);
@@ -599,8 +684,13 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
         <ConversationHeader session={session} sidebarExpanded={showSidebar}
           onToggleSidebar={() => setShowSidebar((shown) => !shown)}
           childrenAgents={dshFeed.activity.children} selectedChild={selectedChild}
+          backgroundTasks={backgroundTasks} onSelectTask={selectDshChild}
+          renderCommandDetails={(task) => {
+            const tool = session?.messages.find(({ tool }) => tool?.callId === task.id)?.tool;
+            return tool ? <CommandTaskDetails tool={tool} status={task.outcome ?? "状态未确认"} /> : null;
+          }}
           onSelectChild={selectDshChild} onReturnToConversation={() => setChildSelection(undefined)}
-          onStopChild={childRunning ? () => void stopChild() : undefined} childStopping={childPhase === "cancelling"}
+          onStopChild={childRunning && session?.dshSessionId ? () => void stopChild() : undefined} childStopping={childPhase === "cancelling"}
           previewVisible={previewVisible} onTogglePreview={() => setPreviewVisible((visible) => !visible)} />
         <div className="workspace-frame" data-resizing={resizing || undefined}
           style={{ "--reading-width-preference": `${composerWidth}px` } as CSSProperties}>
@@ -621,8 +711,15 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
               <>
                 <ConversationThread key={selectedChild.id} session={{ messages: childMessages, phase: childPhase }}
                   activePath={openFile?.path ?? null} onOpenFile={(file) => { setOpenFile(file); setPreviewVisible(true); }} />
-                <DshActivity key={selectedChild.id} conversationId={session.id}
-                  connected={session.connected} childId={selectedChild.id} feed={childFeed} />
+                {claudeChild ? (
+                  childMessages.length === 0 && (
+                    childHistory?.error ? <p className="composer-note" role="alert">{childHistory.error}</p>
+                    : claudeChild.output && !childRunning && childHistory
+                      ? <ConversationThread session={{ phase: "idle", messages: [{ id: selectedChild.id, kind: "assistant", text: claudeChild.output }] }} />
+                      : <p className="composer-note" role="status">{childHistory ? "暂无子智能体记录" : "正在读取子智能体记录"}</p>
+                  )
+                ) : <DshActivity key={selectedChild.id} conversationId={session.id}
+                  connected={session.connected} childId={selectedChild.id} feed={childFeed} />}
                 {selectedChild.error && <p className="composer-note" role="alert">{selectedChild.error}</p>}
                 {childFeed.activity.children.map((nested) => <Button key={nested.id} variant="ghost" size="sm"
                   onClick={() => selectDshChild(nested)}>{dshChildName(nested)} · {dshChildStatus(nested, session.connected)}</Button>)}
@@ -649,17 +746,21 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
           <div className="workspace-composer-stack">
             <div className="composer-activity">
               {orb && !permission && !session?.inquiry && !simulatedPrompt && (
-                <StatusPill state={orb} label={session?.phaseLabel || "运行中"} />
-              )}
-              {active && session?.startedAt != null && (session.turnId || session.turnCompletedAt != null) && (
-                <TurnElapsed key={session.startedAt} start={session.startedAt} end={session.turnCompletedAt} />
+                <StatusPill state={orb} label={backgroundOnly
+                  ? composerPhase === "cancelling" ? "正在请求停止" : "后台任务运行中"
+                  : session?.phaseLabel || "运行中"}>
+                  {active && session?.startedAt != null && (session.turnId || session.turnCompletedAt != null) && (
+                    <TurnElapsed key={session.startedAt} start={session.startedAt}
+                      end={backgroundOnly ? null : session.turnCompletedAt} />
+                  )}
+                </StatusPill>
               )}
             </div>
             <Composer
               value={draft}
               placeholder={session ? "继续问" : "写一条消息"}
               canSend={canSend && !simulatedPrompt}
-              phase={simulatedPrompt ? "waiting_permission" : session?.phase}
+              phase={simulatedPrompt ? "waiting_permission" : composerPhase}
               onChange={setDraft}
               onPick={() => void pickWorkspace()}
               allowPick={!session}
@@ -691,16 +792,24 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
               ) : null}
               leading={
                 session ? (
-                  mode && <ModePicker mode={mode} disabled={controlsDisabled} onOptionChange={changeOption} />
-                ) : <AgentPicker
-                  engines={engines}
-                  value={pending?.engineId ?? engineId}
-                  onChange={(id) => {
-                    // 手动换引擎就等于放弃 `+` 弹窗挑好的那套档位。
-                    setPending(null);
-                    setEngineId(id);
-                  }}
-                />
+                  composerMode && <ModePicker mode={composerMode} disabled={controlsDisabled} onOptionChange={changeOption} />
+                ) : <>
+                  <AgentPicker
+                    engines={engines}
+                    value={pending?.engineId ?? engineId}
+                    onChange={(id) => {
+                      // 手动换引擎就等于放弃 `+` 弹窗挑好的那套档位。
+                      setPending(null);
+                      setEngineId(id);
+                    }}
+                  />
+                  {composerMode && <ModePicker mode={composerMode} disabled={false} onOptionChange={(optionId, value) => {
+                    setPending((current) => current ? {
+                      ...current,
+                      optionPrefs: { ...current.optionPrefs, [optionId]: value },
+                    } : current);
+                  }} />}
+                </>
               }
               controls={
                 session ? (
@@ -712,6 +821,8 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
                       model={model}
                       effort={effort}
                       effortHint={!effort ? "当前引擎未提供会话档位" : undefined}
+                      loading={!model?.choices.length && !effort?.choices.length && loadingOptionsSession === session.id}
+                      onRefresh={() => void loadSessionOptions(session.id, true)}
                       disabled={controlsDisabled}
                       onOptionChange={(optionId, value) => void changeOption(optionId, value)}
                     />

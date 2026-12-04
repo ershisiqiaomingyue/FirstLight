@@ -76,8 +76,20 @@
   top: 12px;
 }
 
-.workspace-section-actions > button {
+.workspace-add-action {
   color: var(--sidebar-detail);
+  opacity: 1;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.workspace-add-action:hover:not(:disabled) {
+  background: var(--sidebar-selection);
+  color: var(--sidebar-title);
+}
+
+.workspace-add-action:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
 }
 
 .bot-sidebar-menu {
@@ -312,26 +324,19 @@
   list-style: none;
 }
 
-.workspace-project summary:hover {
+.workspace-project summary:hover:not(:has(.workspace-project-add:hover)) {
   background: var(--desktop-selection);
   color: hsl(var(--foreground));
 }
 
-/* 目录行右侧的加号：平时安静，指针进到这一行（或 Tab 到它）才提亮。 */
+/* 项目标题和目录行的加号使用同一图标按钮；这里只负责行内定位。 */
 .workspace-project summary > .workspace-project-add {
   flex: none;
   margin-left: auto;
-  opacity: 0.55;
-  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-
-.workspace-project summary:hover > .workspace-project-add,
-.workspace-project summary:focus-within > .workspace-project-add {
-  opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workspace-project summary > .workspace-project-add {
+  .workspace-add-action {
     transition: none;
   }
 }

@@ -17,7 +17,7 @@ input.checkbox[type="checkbox"]:not(:checked):not(:indeterminate) {
   --destructive-ink: #a92d3b;
 }
 
-:root :is(.bg-popover, .context-menu, .ui-tooltip, .ui-modal, .ui-access-menu,
+:root :is(.bg-popover, .context-menu, .ui-tooltip, .ui-modal, .ui-access-menu, .select-dropdown, .select-glass-menu,
   [data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
   background-color: var(--floating-surface);
 }

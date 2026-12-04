@@ -167,7 +167,11 @@ async fn desktop_version(path: &Path, paths: &StoragePaths) -> Option<String> {
         "-Command",
         "(Get-Item -LiteralPath $env:FIRSTLIGHT_VERSION_FILE).VersionInfo.ProductVersion",
     ]);
-    output(command, 6).await.ok().and_then(text_version).map(short_version)
+    output(command, 6)
+        .await
+        .ok()
+        .and_then(text_version)
+        .map(short_version)
 }
 
 /// 应用目录里真正那个可执行文件。
@@ -282,7 +286,9 @@ pub async fn versions(
             // 更新列表只有一行：优先拿「真的有更新」的那个包，其次命令行，最后随便一个。
             let primary = packages
                 .iter()
-                .find(|package| package.update_available && package.local.is_some() && package.remote.is_some())
+                .find(|package| {
+                    package.update_available && package.local.is_some() && package.remote.is_some()
+                })
                 .or_else(|| packages.iter().find(|package| package.role == "cli"))
                 .or_else(|| packages.first());
             AgentVersions {
@@ -529,10 +535,14 @@ mod tests {
         assert!(updating_cli_only(true, codex, Some(&cli)));
         // Qoder 只有命令行时走 QoderCLI 包；装上桌面应用后同样交回应用。
         assert!(updating_cli_only(true, qoder, Some(&cli)));
-        assert!(!updating_cli_only(true, qoder, Some(&presence(
-            Some(r"C:\nvm4w\nodejs\qoder.cmd"),
-            Some(r"C:\Users\me\AppData\Local\Programs\Qoder"),
-        ))));
+        assert!(!updating_cli_only(
+            true,
+            qoder,
+            Some(&presence(
+                Some(r"C:\nvm4w\nodejs\qoder.cmd"),
+                Some(r"C:\Users\me\AppData\Local\Programs\Qoder"),
+            ))
+        ));
         // 什么也没检测到时没有「更新」可谈，不挡安装流程。
         assert!(updating_cli_only(true, zcode, None));
     }
@@ -554,7 +564,10 @@ mod tests {
         std::fs::write(other.join("Crash Reporter.exe"), b"1234567890").expect("写文件");
         std::fs::write(other.join("Code.exe"), b"1").expect("写文件");
         assert_eq!(
-            super::app_executable(&other).expect("找到主程序").file_name().unwrap(),
+            super::app_executable(&other)
+                .expect("找到主程序")
+                .file_name()
+                .unwrap(),
             "Code.exe"
         );
         std::fs::remove_dir_all(&dir).ok();

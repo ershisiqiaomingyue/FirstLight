@@ -716,3 +716,161 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - 验证：`cargo test --lib` 32/32（新增 `the_chat_surface_leaves_the_preset_program_alone`、`the_cli_surface_only_accepts_a_program_that_is_already_installed`、`an_unknown_preset_has_no_launch_program_to_guess`）；`cargo test -p agent-catalog` 16/16；`cargo check`（src-tauri）通过；`pnpm test` 37/37（`tests/agentSurface.test.mts` 7 条覆盖两种面、命令行没装仍给「命令行」、应用自带命令行只给「对话」、历史 `app` 读成 `chat`）；`pnpm exec tsc --noEmit` 仍是 65 条存量 TS2322（Rain UI `ButtonProps` 类型漂移），改动文件无新增。
 - 未验证：没在真机上用「命令行」分支起过一次会话——本机 `codex` 的 ACP 适配器只在 npx 缓存里，`resolve_entry()` 找不到，按设计会被拒；`claude` 的适配器是否在本机也没单独确认，所以这条分支目前只有单测证据。界面上的按钮与标签这轮没重做画面验收（没有动用户窗口）。
 - 已知缺口（沿用）：`AgentPresence::ready()` 仍不看 `app`；`usage.rs` 只读 Claude 的 transcript；Windows 孙进程回收还是靠 `taskkill /T /F`；`StartupUpdates.tsx` 调 `canUpdateInApp` 时没传 `surface`（列表里的更新按钮只管 CLI 包，缺命令行时按 `cliPath` 已为空自然落空）。
+
+- 2026-12-04：新增对话调度需求设计 docs/conversation-dispatch-requirements-20261204.md。rg 确认 R1–R8，git diff --no-index --check 未报空白问题。
+- 2026-12-04：新增 docs/conversation-dispatch-test-plan-20261204.md。已检查 8 项需求、9 条测试用例、两份文档的相对链接和空白差异。业务测试留待实施阶段执行。
+- 2026-12-04：`crates/agent-catalog/src/launch.rs` 兼容旧 `cli` surface 时统一解析为 ACP 对话 `chat`；Rust 单测断言同步。下一步跑 agent-catalog 测试。
+- 2026-12-04：`src/pages/settings/agentSurface.ts` 删除每智能体的启动方式偏好，旧调用统一返回 `chat`。`src/pages/settings/AgentSettings.tsx` 移除对话／命令行选择器，CLI 安装与更新按钮继续由安装通道控制。`tests/agentSurface.test.mts` 改为验证新旧会话统一走 ACP。随后执行前端测试。
+- 2026-12-04：`AGENTS.md` 将「使用方式」规则更新为统一 ACP 对话调度，保留 CLI／桌面应用独立安装更新。下一步同步 design.md 的旧交互说明。
+- 2026-12-04：`design.md` 更新智能体版本行与启动调度规则，移除使用方式选择器描述，保留 CLI／桌面应用独立安装更新规则。下一步执行前端与 Rust 回归。
+- 2026-12-04：验证 `cargo test --manifest-path crates/agent-catalog/Cargo.toml` 16/16、`cargo test --manifest-path src-tauri/Cargo.toml --lib` 32/32、`cargo check --manifest-path src-tauri/Cargo.toml` 通过、`pnpm test` 31/31。`pnpm exec tsc --noEmit` 仍被项目既有 Rain UI `ButtonProps.variant` 类型漂移阻断，检查错误分布于多处未改 UI 文件；此次 TS 模块的运行测试通过。下一步对照改动清单并做 diff 检查。
+- 空白检查发现 AGENTS.md 与 design.md 文件尾部多一个空行，已清理并复查。
+- 2026-12-04：设计并生成亮色版「棱镜初芒（Light Prism Ray）」图标矢量文件 `public/icon.svg` 与 `src/assets/firstlight-icon.svg`，在 `index.html` 接入 `<link rel="icon" type="image/svg+xml" href="/icon.svg" />`，并运行 `npx tauri icon public/icon.svg` 生成 `src-tauri/icons/` 全套桌面/任务栏图标（`icon.ico`、`icon.icns`、`32x32.png`、`128x128.png`、`128x128@2x.png` 等，已读取检查 `128x128@2x.png` 渲染效果）。`npm test` 31/31 通过；`npm run build` / `npx vite build` 受存量本地 `rain-ui` 依赖（`ButtonProps.variant` 类型漂移与 `clsx` 解析）阻断。
+- 2026-12-04：确认 Gemini 更新的图标资源已覆盖 Tauri Windows `icon.ico`、PNG/ICNS 及应用磁贴图，`tauri.conf.json` 已包含 ICO、PNG 资源；`index.html` 引入 `public/icon.svg` 作为网页图标。`cargo check --manifest-path src-tauri/Cargo.toml` 通过，`cargo build --manifest-path src-tauri/Cargo.toml --release` 完成（release 1m59s）。前端打包尝试遇到 Rain UI 的 clsx 运行依赖缺失，临时安装依赖后又遇到 esbuild 临时文件 Access denied，未产出可确认的安装包。
+- 2026-12-04：开发版窗口通过配置中的 `icons/icon.png` 显式设置原生窗口图标，`AgentSettings` 将仅有桌面应用但缺 ACP/CLI 的智能体视为仍需安装对话通道。后端就绪与 Debug 状态改为只认可本地 ACP 或有效的固定版本 npx 回退，不再以厂商 CLI 路径冒充 ACP。下一步 cargo 检查并恢复 pnpm 依赖树。
+- `WebviewWindowBuilder::icon` 首轮编译发现 Tauri 默认未启用 PNG 解码，已在 `src-tauri/Cargo.toml` 启用 `image-png`。重新执行 cargo check。
+- 前端白屏根因已定位为 Rain UI 的运行时代码外部引用 `clsx` 未在应用依赖中声明，`package.json` 已新增 `clsx`。pnpm 安装仍报告仓库策略忽略 esbuild build script。下一步重试 Vite 并启动开发窗口。
+- 2026-12-04：`package.json` 将 Rain UI 缺失的运行依赖 `clsx` 补为直接依赖；`node -e "import('clsx')..."` 验证模块可解析。`pnpm exec vite build` 已转换 619 个模块，但暂受 Windows esbuild/Vite 优化缓存 `Access is denied` 阻断。
+- 2026-12-04：更新 `pnpm-lock.yaml` 记录 `clsx` 运行依赖；pnpm 校验输出确认锁文件通过 supply-chain policies，脚本检查仍报告仓库配置忽略 esbuild build script。
+- 2026-12-04：`vite.config.ts` 将依赖预扫描入口限制为 `index.html`，避免将 `tmp/` 下 Orca 参考页面和探针页面作为应用入口；待重启开发服务验证白屏与预构建。
+- 2026-12-04：`vite.config.ts` 将 Vite 缓存从 `node_modules/.vite` 移至仓库 `.cache/vite`，依赖预构建入口限制为 `index.html`；此前旧进程错误日志确认 50 个预构建文件写入 `node_modules/.vite/deps_temp_*` 均 `Access is denied`。
+- 2026-12-04：`.gitignore` 忽略新 Vite 缓存目录 `.cache/`，避免构建产物进入版本控制；下一步重启开发服务观察 Vite 优化与界面渲染。
+- 2026-12-04：新增 `scripts/run-vite.mjs`：Windows 启动 Vite 前将 esbuild 二进制复制到 `.cache/esbuild`（普通完整性级别），并通过 `ESBUILD_BINARY_PATH` 指向副本。已用副本直接编译探针文件成功；待接入 npm 脚本验证。
+- 2026-12-04：`package.json` 的 `dev` 与 `build` 改为经 `scripts/run-vite.mjs` 启动，让 `npx tauri dev` 的 `beforeDevCommand` 自动使用可写 esbuild 副本。下一步运行开发服务和生产构建。
+- 2026-12-04：`scripts/run-vite.mjs` 首次运行发现 pnpm 的 `esbuild` 入口解析保留软链接路径，二进制查找路径偏了一层；改为 `realpathSync` 解析实体路径后重试。
+- 2026-12-04：`scripts/run-vite.mjs` 的二进制包位于 esbuild 包同级的虚拟依赖目录；修正源文件查找路径，避免误查找 esbuild 包内部的 `node_modules`。
+- 2026-12-04：`node scripts/run-vite.mjs build` 成功，619 个模块完成转换并生成 `dist/index.html` 与产物；仅有 Tailwind ambiguous utility 和 bundle chunk size 警告。下一步用 `npx tauri dev` 验证窗口不再白屏及图标生效。
+- 2026-12-04：`npx tauri dev` 经包装脚本运行成功，Vite 依赖重优化无 `Access is denied`，Rust 开发二进制完成启动；CUA 新窗口截图/无障碍树已恢复主页、导航、设置和输入框，白屏问题解决。
+- 2026-12-04：`pnpm test` 31/31 通过。`npm run build` 被项目现存的 Rain UI `ButtonProps.variant` 类型不匹配挡在 `tsc --noEmit`；独立运行的 `node scripts/run-vite.mjs build` 已成功生成 production 产物。下一步做 diff/空白检查并记录图标验收。
+- 2026-12-04：CUA 桌面截图确认开发版已正常显示；读取运行窗口的原生 HICON 并转图检查，确认任务栏/窗口图标已切换为新浅色棱镜图标。`git diff --check` 未发现空白错误。
+- 2026-12-04：将 GPT Image 透明玻璃棱镜图拷入 `public/icon.png` 作为唯一图标母版；像素检查确认画布角落 alpha=0，32px 浅色/深色预览均可识别棱镜。
+- 2026-12-04：`index.html` favicon 改为引用透明 PNG `public/icon.png`，浏览器和桌面使用同一份母版。
+- 2026-12-04：移除已不再使用、带浅色底板的旧 `public/icon.svg`，避免保留会误用的旧 favicon。
+- 2026-12-04：删除未被页面引用且样式过时的 `src/assets/firstlight-icon.svg`；新母版统一存放于 `public/icon.png`。
+- 2026-12-04：`npx tauri icon public/icon.png` 成功重生成 Windows ICO、Tauri PNG、macOS ICNS、Android/iOS 图标全套。下一步检查 alpha、Vite 产物并重启窗口验收任务栏图标。
+- 2026-12-04：验证新 PNG 生成的 Tauri 32×32、128×128、512×512 图标均保留透明角 alpha=0；`node scripts/run-vite.mjs build` 与 `cargo check --manifest-path src-tauri/Cargo.toml` 均通过。下一步重启 `npx tauri dev` 并验收原生 HICON。
+- 2026-12-04：`npx tauri dev` 重启并完成 Rust 编译；CUA 窗口截图确认主界面正常，桌面截图确认任务栏显示新图标，读取原生 HICON 后确认透明玻璃棱镜已加载。
+- 2026-12-04：`AgentPresence::ready()` 改为只认 ACP 入口或已声明的固定版本 npx 回退，不再把任意厂商 CLI 当成可对话；待跑 agent-catalog 测试。
+- 2026-12-04：`src-tauri/src/lib.rs` 的设置状态和发送前检查改为共用 `AgentPresence::ready()`，删除重复的后端就绪算法；待 cargo 回归。
+- 2026-12-04：`src-tauri/src/agent.rs` 增加 ACP 启动诊断（解析后程序、参数、来源与版本），并将 `pin_launch` 改为比较规范化后的真实可执行路径及参数，避免同一适配器因裸名/绝对路径不同被重启；待 cargo 检查。
+- 2026-12-04：`crates/acp-core/src/error.rs` 为 ACP 错误新增稳定、脱敏的 `category()` 分类，区分缺入口、启动、握手、认证、会话恢复/创建、prompt、RPC 与存储故障；待 Rust 测试。
+- 2026-12-04：`src-tauri/src/lib.rs` 的 Debug 握手现在先报告解析后的 ACP 实际程序、参数、启动来源和适配器版本，失败时附稳定故障类别；待 cargo check 验证。
+- 2026-12-04：`src-tauri/src/lib.rs` 的消息与会话新增向后兼容的持久化请求 ID、投递状态和待发送原文字段，为去重及失败恢复草稿做准备；未运行检查。
+- 2026-12-04：`src-tauri/src/lib.rs` 的发送入口按持久化 request ID 去重，prompt 受理状态落盘；发送失败恢复原草稿，并对受理状态不明的失败提示可能重复执行；未运行检查。
+- 2026-12-04：`src-tauri/src/lib.rs` 收到终态错误时恢复原消息草稿，并标记投递结果不确定；成功与取消则清除待发送缓存并标记已发送；未运行检查。
+- 2026-12-04：`src-tauri/src/lib.rs` 的工具事件在恢复后按持久化 `call_id` 重建映射并去重；新增恢复重放与失败草稿回归用例；未运行检查。
+- 2026-12-04：`src/pages/conversation/ConversationPage.tsx` 在 invoke 失败后复用同一 request ID，避免确认结果未知时生成重复请求；同会话收到后端恢复的草稿时仅在输入框为空时回填；未运行检查。
+- 2026-12-04：`src-tauri/src/lib.rs` 允许明确失败的相同 request ID 重新提交，同时仍拦截已发送或结果不明的重放；未运行检查。
+- 2026-12-04：对 `src-tauri` Rust 代码运行 `cargo fmt`，格式化 ACP 诊断、消息投递状态和事件去重实现；下一步运行 cargo check 与目标 crate 测试。
+- 2026-12-04：`src-tauri/src/lib.rs` 的会话恢复、模型切换与 prompt 失败文案补入稳定 ACP 故障类别，Debug 握手同时报告类别和实际启动来源/版本；待回归复跑。
+- 2026-12-04：对 ACP 故障分类文案变更再次运行 `cargo fmt`；准备复跑 Rust 编译、Rust 回归与前端类型检查。
+- 2026-12-04：`src-tauri/src/lib.rs` 增加启动恢复：应用崩溃后把未完成 prompt 的原文还原为草稿，按提交标记区分未提交与可能已执行，并保存迁移结果；新增重启恢复回归用例；待复测。
+- 2026-12-04：对应用启动时的 pending prompt 恢复逻辑运行 `cargo fmt`；下一步复跑 FirstLight 回归并检查 diff。
+- 2026-12-04：`src-tauri/src/lib.rs` 的启动恢复测试未编译，原因是测试模块漏导入 helper；已补齐导入，重跑 FirstLight 测试。
+- 2026-12-04：修正测试 helper 导入后再次格式化 FirstLight Rust 源码；继续重跑 cargo test。
+- 2026-12-04：Rust 验证通过：`cargo check --manifest-path src-tauri/Cargo.toml`；FirstLight 35 项、agent-catalog 16 项、acp-core 43 项测试均通过；`cargo fmt --manifest-path src-tauri/Cargo.toml --check` 通过。
+- 2026-12-04：前端 `pnpm test` 31 项通过；`pnpm build` 未通过，TypeScript 报错均为项目现有 Rain UI `Button` 类型不接受 `variant` 属性，分布在多个未涉及文件，本次新增的恢复草稿代码未报类型错误。
+- 2026-12-04：`git diff --check` 通过，仅有工作区 LF/CRLF 转换提示；修复范围覆盖 `src-tauri/src/lib.rs`、`src-tauri/src/agent.rs`、`crates/acp-core/src/error.rs`、`crates/agent-catalog/src/presence.rs` 与 `src/pages/conversation/ConversationPage.tsx`。
+- 2026-12-05：`src/pages/conversation/ConversationPage.tsx` 扩大历史会话模型选项自愈范围：非 DeepSeek 会话缺可用模型时也会从隔离 ACP 会话刷新，并提供手动重试状态；待前端检查。
+- 2026-12-05：`src/pages/conversation/pickers.tsx` 为模型选择器补充加载与重试所需接口；正在补齐无模型选项时的可见入口。
+- 2026-12-05：`src/pages/conversation/pickers.tsx` 在历史会话没有模型/思考选项时显示可见的读取中或重试按钮，不再静默隐藏模型入口；待验证。
+- 2026-12-05：`src/pages/conversation/pickers.tsx` 的局部类型检查发现 Rain UI 图标名应为 `refresh` 而非 `refresh-cw`，已改正；按钮 `variant` 类型报错与全项目既有问题相同。
+- 2026-12-05：对 Claude 历史会话进行 CUA 验收：模型入口现可见且可打开；ACP 实际只返回一个已选模型 `deepseek-v4.1-flash`，因此没有其他可切选项。`pnpm test` 31 项通过；`git diff --check` 通过（仅有换行符转换提示）；`pnpm build` 仍受项目既有 Rain UI Button `variant` 类型错误阻塞。截图中的 CLI 错误是旧失败消息；当前 `surfaceFor()` 与 Rust 兼容解析均把旧 `cli` 会话路由为 chat。
+- 2026-12-05：`design.md` 记录首条发送前显示交互模式、乐观清空并在发送失败时恢复草稿，以及新建对话 Select 与项目加号的统一外观；下一步实现对应页面状态和样式。
+- 2026-12-05：`ConversationPage.tsx` 提交开始时乐观清空输入框，发送失败且编辑框仍为空时恢复草稿；待发送会话开始携带弹窗选项；继续补齐首发前的交互模式展示。
+- 2026-12-05：`ConversationPage.tsx` 在待发送会话输入栏中保留 Agent 与已选交互模式，模式更改同步写回待发送选项；首条发送前即可看到「接受编辑」。
+- 2026-12-05：`NewSessionDialog.tsx` 将已探测的完整 ACP 选项随新建结果交给对话页，以便首条消息前复用所选模式；待验证。
+- 2026-12-05：`ConversationPage.tsx` 补齐待发送 ACP 选项类型，供首条发送前的模式选择器复用；下一步修正浮层和侧栏加号样式。
+- 2026-12-05：`NewSessionDialog.tsx` 为 Rain UI Select 增加页面局部样式钩子，让触发器遵循对话框浮层色；待样式实现。
+- 2026-12-05：`WorkspaceSidebar.tsx` 将项目区和工作区行两个加号按钮接入同一外观类，保持图标控件尺寸一致；待补统一状态样式。
+- 2026-12-05：`sidebar.css` 统一两个加号的静止态颜色、hover、键盘焦点和动效设置，并移除工作区行加号原有的 55% 透明度差异。
+- 2026-12-05：`rain.css` 将 Rain UI 的 Select 浮层菜单纳入统一 `--floating-surface`，避免下拉面板另用纯黑 popover 色。
+- 2026-12-05：`conversation.css` 为新建对话 Select 定义默认、悬停、展开与键盘焦点状态，使用浮层派生底色和语义焦点环。
+- 2026-12-05：`pnpm build` 首次发现 `composerMode` 的 pending 可空类型缺少保护，已改为可选读取；其余类型错误仍是 Rain UI Button `variant` 的既有全局问题。
+- 2026-12-05：`ConversationPage.tsx` 补充已提交草稿标记，阻止后端暂时返回的旧 `session.draft` 在回复期间把输入框重新填回；观察到后端草稿清空或发送失败恢复时解除标记。
+- 2026-12-05：`conversation.css` 将 Select 触发器背景提高为明确的局部覆盖，避免 Rain UI 默认 muted 填充压过新建对话浮层色；正用桌面窗口复验。
+- 2026-12-05：`conversation.css` 将 Select 触发器覆盖改为直接匹配对话框内 Rain UI 按钮，去除依赖包装器类的选择条件；继续验证实机主题色。
+- design.md 更新对话消息卡按内容收缩、思考卡限宽及新建对话 Select 使用 secondary 灰底规则；已检查现有对话页设计段落，待跑前端检查。
+- execution-layout.css 将思考详情卡与 ACP 思考详情卡改为内容宽度、40rem 上限并允许窄列换行；已核对两类卡片原先由块级布局占满父列，待跑前端检查。
+- conversation.css 新建对话 Select 触发器基础与聚焦底色改为输入区共用的 secondary 派生 token；此前黑色浮层底色不符合图 3，待跑前端检查。
+- conversation.css 明确用户消息气泡使用 fit-content，保留正文最大宽度限制，避免短句气泡被消息列拉宽；待跑前端检查。
+- DshActivity.tsx 为 Harness 活动容器加专属样式钩子，便于活动详情卡按内容收缩而不影响其他 Rain UI 卡片；待跑前端检查。
+- execution-layout.css 限制 Harness 活动详情卡宽度，并使短内容按内容收缩；执行过程里的结构化差异和工具输出仍占正文列，适合代码与表格阅读。
+- 本轮验证：`pnpm test` 31/31 通过；`git diff --check` 无空白错误（仅仓库既有 LF/CRLF 警告）。`pnpm exec tsc --noEmit` 仍失败于 Rain UI ButtonProps 不含 variant 的既有类型错误；CUA 窗口 PID 28920 已最小化，按授权要求未将窗口切至前台，故未完成截图验收。
+- sidebar.css 在鼠标移到工作区加号时只点亮按钮，避免目录行与按钮使用相同底色而看不出悬停反馈。定向 git diff --check 通过。
+- conversation.css 让短消息气泡按正文宽度收缩且右边缘与消息操作行对齐；复制和时间即使撑宽消息行也不会把气泡推离右边。定向 git diff --check 通过。
+- CUA 验收开发版 FirstLight（PID 28920，窗口 3544900）：截图确认短气泡右边缘与输入区右边缘对齐；窗口级 move_cursor 只移动代理光标，未实测工作区加号真实悬停。已结束 CUA 会话。
+- conversation.css 根据 Vite 实际加载的 Rain UI Select 调整选择器，改为匹配弹窗内 button[role=combobox]，四项统一使用与设置相同的灰底、悬停及焦点色。定向 git diff --check 通过。
+- design.md 修正新建对话 Select 的旧配色规则，并记录真实触发按钮及悬停 token。定向 git diff --check 通过。
+- CUA 在开发版 FirstLight（PID 28920，窗口 3544900）验收新建对话弹窗，四个 Select 截图实测均为 #2d2d2d，弹窗底为 #232323。已结束会话，定向 git diff --check 通过。
+- NewSessionDialog.tsx 为开始对话显式使用 Rain UI secondary 灰色按钮，保留组件自带的悬停、焦点和禁用状态。定向 git diff --check 通过。
+- design.md 明确新建对话弹窗的开始对话按钮使用 secondary 灰底。定向 git diff --check 通过。
+- CUA 在开发版 FirstLight（PID 28920，窗口 3544900）通过工作区加号打开新建对话弹窗，确认开始对话按钮已启用，截图取色为 #2d2d2d，与 Select 一致。已结束会话。
+- StatusPill.tsx 将状态文字与计时分开，计时更新不会进入状态播报区。定向 git diff --check 通过。
+- ConversationPage.tsx 将本轮用时放进转圈状态条，共用显示条件。定向 git diff --check 通过。
+- conversation.css 计时采用较小的次级文字，窄窗时状态文本先省略。定向 git diff --check 通过。
+- design.md 记录本轮用时随运行状态条显示与消失的规则。定向 git diff --check 通过。
+- node --experimental-strip-types --test tests/effects.test.mts 通过 4 项。CUA 开发版 FirstLight（PID 28920，窗口 3544900）截图确认回合结束后输入框上方没有残留计时。运行中的样式未发送新消息实测。
+- ConversationThread.tsx 去掉已结束思考内容的尾部空白。定向 git diff --check 通过。
+- ResponseStream.tsx 仅在显示思考纯文本时裁掉末尾空白，保留流式累积内容。定向 git diff --check 通过。
+- DshActivity.tsx 对 Harness 实时思考应用同一尾部空白规则。定向 git diff --check 通过。
+- Vite 对三份改动模块都返回 HTTP 200。CUA 在开发版 FirstLight（PID 28920，窗口 3544900）展开已有思考详情，截图确认正文末尾只留卡片正常内边距。实时思考和 Harness 路径未发送新消息实测。
+- ConversationThread.tsx 在当前轮及已知后台任务结束前隐藏回复复制和时间。定向 git diff --check 通过。
+- lib.rs 后续消息始终携带已保存的引擎会话 ID，避免内存映射丢失时静默另开。定向 git diff --check 通过。
+- ConversationThread.tsx 按用户消息边界统一关闭整轮回复操作，包括出现在后台任务之前和之后的正文。定向 git diff --check 通过。
+- manager.rs 优先复用活跃引擎会话，只有实际恢复时才要求恢复能力。定向 git diff --check 通过。
+- claude_transcript.rs 按原生会话、工具 ID 和任务 ID 匹配 Claude 后台启动及完成通知。定向 git diff --check 通过。
+- claude_transcript.rs 仅接受 UUID 形状的 Claude 原生会话 ID，复用已有转录路径解析，无新增依赖。
+- lib.rs 在 Claude ACP 活跃期间观察本地转录，启动回执维持后台状态，终态按原工具行覆盖结果，并补读历史；定向 git diff --check 通过。
+- claude_transcript.rs 增加后台任务回归用例，覆盖启动、无关任务通知与正确结果关联。定向 git diff --check 通过。
+- design.md 记录回复操作等待回合及后台任务、Claude 转录按会话和工具匹配的规则。定向 git diff --check 通过。
+- cargo check --manifest-path src-tauri/Cargo.toml --offline 通过。Claude transcript 定向单测 3/3 通过。开发版窗口 PID 29104（3938880）打开用户截图对应历史并展开 Agent 工具行，截图确认已显示原生任务结果；无障碍短文本匹配未找到，截图已人工核对。未发送新 Claude 请求验证连续两轮或实时后台流程。
+- ConversationThread.tsx 将同一用户轮次的执行过程和回复片段放进一个助手消息，操作只在轮末渲染，复制完整回复。定向 git diff --check 通过。
+- TurnDiffRollup.tsx 有回复时由整轮底部提供唯一复制动作，只有文件变动且整轮已经结束时保留复制文件清单。定向 git diff --check 通过。
+- design.md 记录同一轮只渲染一个助手回复，完成时组尾统一复制与时间。定向 git diff --check 通过。
+- 开发版 FirstLight（PID 29104，窗口 3938880）无障碍树核对用户截图中的回合：两段执行过程和两段正文同属一个助手回复，中间无复制，尾部仅一组复制及时间 01:16:00。两个改动模块均由 Vite 返回 HTTP 200。
+- Claude 转录读取后台子任务名称。定向 git diff --check 通过。
+- 工具记录和快照带上后台子任务名称，旧记录兼容。定向 git diff --check 通过。
+- Claude 后台启动回执不作为完成结果，补读时保存子任务名称。定向 git diff --check 通过。
+- Claude 后台终态仅展示终态通知的输出，启动回执不冒充结果，明确区分已停止和状态未确认。定向 git diff --check 通过。
+- 前端工具类型接收后台子任务名称。定向 git diff --check 通过。
+- 回复末尾直接显示后台子任务名称、状态和终态结果，保留原执行过程日志。定向 git diff --check 通过。
+- design.md 规定后台子任务名称、状态和终态结果须在所属回复末尾直接可见。定向 git diff --check 通过。
+- Claude 转录单测 3/3 通过。开发版 PID 6124（窗口 8266810）打开 01:12 的原对话，截图和无障碍树确认执行过程折叠时仍能直接看到子任务名称、已完成以及重新生成 demo.html 的结果。未额外发送请求验证实时状态。
+- Claude 转录识别后台命令 ID，并限制输出只读取对应会话的任务文件。定向 git diff --check 通过。
+- lib.rs 纳入 Claude 后台命令，回合结算前同步后台状态，活动后台阻止发送并支持 ACP 停止请求。定向 git diff --check 通过。
+- API 支持发送仅后台运行时的停止请求。定向 git diff --check 通过。
+- 复用 DeepSeek 顶部悬浮列表展示 Claude 子智能体和后台命令。定向 git diff --check 通过。
+- 对话顶栏增加 Claude 后台任务入口。定向 git diff --check 通过。
+- 为顶栏选择项提供准确的任务结果跳转目标。定向 git diff --check 通过。
+- Claude 后台运行时复用输入框停止状态和转圈，顶部可查看及定位任务，停止请求等待引擎确认。定向 git diff --check 通过。
+- lib.rs 比较实际展示的后台任务标题，避免观察器重复保存相同快照。定向 git diff --check 通过。
+- 后台命令增加启动后仍在跑、收到终态才完成的解析回归用例。定向 git diff --check 通过。
+- 记录 Claude 子智能体和后台命令共用顶栏入口，任务结束前保留停止且隐藏所属回复操作。
+- Claude 转录回归 4/4 通过。实际 15 秒命令的通知为 completed，任务输出为 1 且退出码 0。开发版 PID 3880（窗口 7804622）最小化，后台截图/点击均被拒绝；未切前台，未实测运行中停止和顶部列表交互。
+- Claude 命令退出码从输出末行拆成结构化元数据，保留标准输出并加回归测试。定向 git diff --check 通过。
+- 工具存储与快照传递后台命令或子智能体类别并兼容历史。定向 git diff --check 通过。
+- 原生任务类型与退出码随转录回读更新，包含旧历史。定向 git diff --check 通过。
+- 前端类型明确区分子智能体与后台命令。定向 git diff --check 通过。
+- 构建顶栏列表时保留任务类型。定向 git diff --check 通过。
+- 顶栏列表的命令入口使用终端图标。定向 git diff --check 通过。
+- 对话顶部独立显示子智能体和后台命令两个列表。定向 git diff --check 通过。
+- 两个任务入口共用顶栏中间容器，保持对齐。定向 git diff --check 通过。
+- 命令结果用终端图标和等宽输出，非零退出码在状态区显示，子智能体继续显示 Markdown 结果。定向 git diff --check 通过。
+- 移植 Orca 的任务行与可展开命令输出，沿用 Rain UI 图标和主题。定向 git diff --check 通过。
+- 从顶部选任务时自动展开命令结果。定向 git diff --check 通过。
+- design.md 记录 Orca 紧凑行、命令输出默认折叠、两类顶栏列表和许可。
+- docs/orca-license.txt 保留 Orca 原始 MIT 许可，SHA256 与本地参考副本相同。
+- 放宽列表状态文案回调的返回值到任意本地化字符串。定向 git diff --check 通过。
+- 兼容未含后台任务 ID 的旧快照。定向 git diff --check 通过。
+- Rust 定向测试 5/5 通过，包含 stdout 与退出码分离。目标前端文件类型检查仅剩既有 Rain UI Button variant 类型错误。开发版 PID 29436（窗口 28311774）最小化，后台截图不可用。
+- Rust 仅从已关联 Claude 原生父会话读取对应子智能体日志，将任务、回复、思考、工具调用和结果投影成标准对话消息。
+- 增加 Claude 只读子会话 IPC，只允许按当前父会话中已记录的子智能体调用读取。
+- 复用顶部悬浮窗，后台命令点选后在原悬浮窗打开详情。定向 git diff --check 通过。
+- 顶栏的子智能体选中态和后台命令详情分流。定向 git diff --check 通过。
+- 命令详情悬浮窗随可用宽度收缩。定向 git diff --check 通过。
+- Claude 子智能体复用父对话面包屑、滚动和只读输入布局，运行中轮询日志。定向 git diff --check 通过。
+- 悬浮窗显示后台命令、状态、退出信息和实际输出。定向 git diff --check 通过。
+- 从 Claude 原生后台命令回执声明的已校验任务文件读取实时输出。定向 git diff --check 通过。
+- 后台任务观察器发布运行中的命令输出，等待终态通知确认结束。定向 git diff --check 通过。
+- 命令悬浮窗同步显示运行过程输出。定向 git diff --check 通过。

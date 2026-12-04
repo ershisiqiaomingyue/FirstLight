@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --port 1470 --strictPort",
-    "build": "tsc --noEmit && vite build",
+    "dev": "node scripts/run-vite.mjs --port 1470 --strictPort",
+    "build": "tsc --noEmit && node scripts/run-vite.mjs build",
     "tauri": "tauri",
     "dev:desktop": "tauri dev",
     "test": "node --experimental-strip-types --test tests/effects.test.mts tests/enginePrefs.test.mts tests/fullAccess.test.mts tests/turnEdits.test.mts tests/filePreviewKind.test.mts tests/filePreviewRows.test.mts tests/updateQueue.test.mts tests/updateEligibility.test.mts tests/agentSurface.test.mts"
@@ -15,6 +15,7 @@
     "@tauri-apps/plugin-dialog": "2.9.0",
     "border-beam": "1.4.1",
     "bot-avatars": "0.2.2",
+    "clsx": "^2.1.1",
     "distortion-waves": "0.1.0",
     "rain-ui": "file:../../rain-ui",
     "react": "^18.3.1",

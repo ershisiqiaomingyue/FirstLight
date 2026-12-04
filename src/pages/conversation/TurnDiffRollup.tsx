@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { AppIcon, Button, Tooltip } from "rain-ui";
 import type { FileChange } from "./turnEdits";
 import { useCopyFeedback } from "./useCopyFeedback";
@@ -33,11 +33,11 @@ export function EditedFileList({ files, activePath, onOpen }: {
   );
 }
 
-export function TurnDiffCard({ files, activePath, onOpen, endTime }: {
+export function TurnDiffCard({ files, activePath, onOpen, showCopy }: {
   files: FileChange[];
   activePath?: string | null;
   onOpen?: (file: FileChange) => void;
-  endTime?: ReactNode;
+  showCopy: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
   const { copied, copy, failure } = useCopyFeedback();
@@ -71,15 +71,14 @@ export function TurnDiffCard({ files, activePath, onOpen, endTime }: {
           </Button>
         ) : null}
       </section>
-      <footer className="fl-turn-diff-actions">
+      {showCopy && <footer className="fl-turn-diff-actions">
         <Tooltip asChild content={failure || (copied ? "已复制文件清单" : "复制文件清单")}>
           <Button type="button" variant="ghost" size="icon-xs" aria-label={copied ? "已复制文件清单" : "复制文件清单"}
             onClick={() => void copy(files.map((file) => `${file.path}  +${file.added ?? 0}  −${file.removed ?? 0}`).join("\n"))}
             icon={<AppIcon name={copied ? "check" : "copy"} size={13} />} />
         </Tooltip>
-        {endTime}
         {failure ? <span className="fl-turn-diff-copy-error" role="alert">{failure}</span> : null}
-      </footer>
+      </footer>}
     </div>
   );
 }

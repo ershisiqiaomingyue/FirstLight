@@ -47,13 +47,26 @@ impl AgentPresence {
         self.cli.is_some() || self.acp.is_some() || self.app.is_some()
     }
 
-    /// 现在就能选中它发消息。
+    /// 现在能不能通过目录声明的 ACP 入口发送消息。
     ///
-    /// 认的是 ACP 入口，不是「装的是命令行还是应用」：有入口就直接开；没有入口
-    /// 但适配器能靠 `npx -y` 拉起来（`claude` / `codex` 装过厂商 CLI 就算）也算
-    /// 能开。缺陪跑命令时不算能跑。
+    /// 厂商 CLI 路径本身不代表能对话。只有命中 ACP 入口，或该适配器存在可用的
+    /// 固定版本 `npx` 回退时才算就绪。
     pub fn ready(&self) -> bool {
-        self.missing.is_empty() && (self.acp.is_some() || self.installed())
+        if !self.missing.is_empty() {
+            return false;
+        }
+        if self.acp.is_some() {
+            return true;
+        }
+        let Some(entry) = catalog().iter().find(|entry| entry.id == self.id) else {
+            return false;
+        };
+        entry
+            .integration
+            .preset()
+            .and_then(acp_core::preset_by_id)
+            .and_then(|preset| acp_core::launch_fallback(&preset.profile))
+            .is_some()
     }
 }
 

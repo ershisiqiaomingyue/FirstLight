@@ -19,8 +19,9 @@ impl Surface {
     /// 认 `chat` / `cli`；`app` 是旧键，按内置对话读，别让老设置把人卡在「未知」上。
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "chat" | "app" => Some(Self::Chat),
-            "cli" => Some(Self::Cli),
+            // Old conversation records may still carry `cli`. Structured chat now
+            // always resolves through the catalog's ACP adapter.
+            "chat" | "app" | "cli" => Some(Self::Chat),
             _ => None,
         }
     }
@@ -153,7 +154,7 @@ mod tests {
     fn legacy_app_key_reads_as_chat() {
         assert_eq!(Surface::parse("app"), Some(Surface::Chat));
         assert_eq!(Surface::parse("chat"), Some(Surface::Chat));
-        assert_eq!(Surface::parse("cli"), Some(Surface::Cli));
+        assert_eq!(Surface::parse("cli"), Some(Surface::Chat));
         assert_eq!(Surface::parse(""), None);
         assert_eq!(Surface::Chat.as_str(), "chat");
     }

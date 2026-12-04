@@ -10,7 +10,7 @@ import { AgentIcon, optionChoices } from "../conversation/pickers";
 import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
 import type { Engine, Option } from "../conversation/types";
 import { agentMode, setAgentMode, subscribeAgentModes } from "./agentMode";
-import { agentSurface, cliMissing, setAgentSurface, subscribeAgentSurfaces, surfaceChoices, type AgentSurface } from "./agentSurface";
+import type { AgentSurface } from "./agentSurface";
 import { forgetChoice, rememberedChoices, rememberChoice } from "../conversation/enginePrefs";
 import { Spokes } from "./Spokes";
 
@@ -27,6 +27,7 @@ const optionLabels: Record<string, string> = {
  * 只装了桌面应用的那几家也算装好了，只是还没接进对话页。
  */
 function isInstalled(engine: Engine): boolean {
+  if (engine.supportsChat) return Boolean(engine.acpPath || engine.cliPath);
   return Boolean(engine.acpPath || engine.cliPath || engine.appPath);
 }
 
@@ -52,14 +53,11 @@ export function AgentSettings({ active }: { active: boolean }) {
   const [optionsErrors, setOptionsErrors] = useState<Record<string, string>>({});
   const desktop = isTauri();
 
-  // 两个选择器改的都是本机偏好，订阅一下，同屏的其它地方能立刻跟上。
   useEffect(() => {
     const bump = () => setVersion((value) => value + 1);
     const stopModes = subscribeAgentModes(bump);
-    const stopSurfaces = subscribeAgentSurfaces(bump);
     return () => {
       stopModes();
-      stopSurfaces();
     };
   }, []);
 
@@ -254,11 +252,7 @@ function appRemoteFor(engine: Engine, versions: AgentVersions | null | undefined
 }
 
 /**
- * 版本行只认这一行选中的那种安装。
- *
- * 走内置对话时看对话实际启动的那套包；走命令行时先确认命令行在不在——不在就写「未安装」，
- * 右侧给安装按钮，别让人以为选了就能用。命令行下面可能有两个包：厂商的引擎负责干活，
- * 对话适配器把它接到 ACP 上，两个包各占一行，箭头也各按自己的版本判断。
+ * 对话适配器和独立 CLI 包分别显示版本。使用方式不再影响对话调度。
  */
 function versionLinesFor(
   engine: Engine,
@@ -324,13 +318,8 @@ function EngineRow({
 }) {
   const { request, dialog } = useFullAccessConfirm();
   const configurable = (agentOptions ?? []).filter((option) => optionLabels[option.kind] && option.choices.length > 0);
-  // 这一行走哪条分支：能走内置对话就一定有，命令行看目录里有没有可装的。
-  const surfaces = surfaceChoices(engine);
-  const surface = agentSurface(engine);
-  // 选了命令行但本机还没装：右侧按钮变成「安装」，不是把这一项藏起来。
-  const cliMissingHere = cliMissing(engine) && surface === "cli";
-  // 只有命令行能在应用内更新；桌面应用交给它自己的更新机制。
-  const canUpdate = canUpdateInApp({ ...engine, surface });
+  const surface: AgentSurface = "chat";
+  const canUpdate = canUpdateInApp(engine);
   // 应用落后了就在应用自己的界面里更新：知道远程版本时给一句提示，命令行照旧有更新按钮。
   const appUpdate = installed && Boolean(versions?.updateAvailable) && appRemoteFor(engine, versions) !== null;
   // 卡片里只放版本：装了就一个包一行，没装写安装通道。
@@ -363,26 +352,11 @@ function EngineRow({
               <span tabIndex={0} className="shrink-0 cursor-help text-xs text-muted-foreground">在应用内更新</span>
             </Tooltip>
           ) : null}
-          {surfaces.length > 1 ? (
-            <Select
-              options={surfaces.map((value) => ({
-                value,
-                label: value === "chat" ? "对话" : "命令行",
-                description: value === "chat" ? "在 FirstLight 里直接聊" : "用它自己那套命令行起会话",
-              }))}
-              value={surface}
-              onChange={(value) => setAgentSurface(engine.id, value as AgentSurface)}
-              aria-label={`${engine.name} 使用方式`}
-              size="sm"
-              className="settings-select w-24"
-              contentClassName="w-56"
-            />
-          ) : null}
-          {!installed || busy || cliMissingHere || (canUpdate && versions?.updateAvailable) ? (
+          {!installed || busy || (canUpdate && versions?.updateAvailable) ? (
             <Button variant="secondary" size="sm" className="settings-action" disabled={disabled} aria-busy={busy}
               icon={busy ? <AnimatedCircularProgressBar className="size-4" showValue={false} value={phasePercent(phase)} gaugePrimaryColor="hsl(var(--primary))" gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)" /> : undefined}
-              onClick={installed && !cliMissingHere ? onUpdate : onInstall}>
-              {installed && !cliMissingHere ? (busy ? (phase === "verifying" ? "验证中" : "更新中") : "更新") : (busy ? (phase === "verifying" ? "验证中" : "安装中") : "安装")}
+              onClick={installed ? onUpdate : onInstall}>
+              {installed ? (busy ? (phase === "verifying" ? "验证中" : "更新中") : "更新") : (busy ? (phase === "verifying" ? "验证中" : "安装中") : "安装")}
             </Button>
           ) : null}
           {engine.supportsChat ? (

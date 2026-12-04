@@ -1,13 +1,16 @@
+import type { ReactNode } from "react";
 import { ThinkingOrb } from "thinking-orbs";
 import type { OrbName } from "./effects";
 
 export function StatusPill({
   state,
   label,
+  children,
   size = "content",
 }: {
   state: OrbName;
   label: string;
+  children?: ReactNode;
   size?: "nav" | "content";
 }) {
   if (size === "nav") {
@@ -18,9 +21,10 @@ export function StatusPill({
     );
   }
   return (
-    <span className="agent-status-pill" role="status">
+    <span className="agent-status-pill">
       <ThinkingOrb state={state} size={20} theme="auto" aria-hidden="true" />
-      <span>{label}</span>
+      <span className="agent-status-label" role="status">{label}</span>
+      {children}
     </span>
   );
 }

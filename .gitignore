@@ -1,5 +1,6 @@
 app-icon.png
 node_modules/
+.cache/
 dist/
 src-tauri/target/
 src-tauri/gen/

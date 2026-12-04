@@ -50,18 +50,30 @@ function renderStream(
   let turn: ReactNode[] = [];
   let turnId = "";
   let turnEdits: ToolCall[] = [];
-  let lastReplyEnd: number | null | undefined;
-  const pushTurn = () => {
+  let replies: Block[] = [];
+  let backgroundAgents: ToolCall[] = [];
+  let hasBackground = false;
+  const pushTurn = (pending = false) => {
     if (turnEdits.length) {
       const files = fileChangesFromTools(turnEdits);
       turnEdits = [];
       if (files.length) pushPiece(`files-${turnId || files[0].path}`, <TurnDiffCard key={`files-${turnId || files[0].path}`}
-        files={files} activePath={activePath} onOpen={onOpenFile} endTime={<MessageEndTime completedAt={lastReplyEnd} />} />);
+        files={files} activePath={activePath} onOpen={onOpenFile}
+        showCopy={!replies.length && !pending && !hasBackground} />);
     }
     if (!turn.length) return;
+    for (const tool of backgroundAgents) {
+      turn.push(<BackgroundTaskRun key={`background-${tool.callId}`} tool={tool} />);
+    }
+    if (!pending && !hasBackground && replies.length) {
+      turn.push(<MessageActions key="actions" text={replies.map((reply) => reply.text).join("\n\n")}
+        completedAt={replies.at(-1)?.completedAt} />);
+    }
     rows.push({ id: turnId, kind: "assistant", nodes: turn });
     turn = [];
-    lastReplyEnd = undefined;
+    replies = [];
+    backgroundAgents = [];
+    hasBackground = false;
   };
   const pushPiece = (id: string, node: ReactNode) => {
     if (!turn.length) turnId = id;
@@ -74,8 +86,10 @@ function renderStream(
     const live = running && process.some((block) => block === last);
     const spent = processElapsed(process) ?? 0;
     const background = process.filter((block) => backgroundToolIds.has(block.id)).length;
+    hasBackground ||= background > 0;
     for (const block of process) {
       if (block.tool && isCompletedFileEdit(block.tool)) turnEdits.push(block.tool);
+      if (block.tool?.backgroundAgentTitle) backgroundAgents.push(block.tool);
     }
     pushPiece(process[0].id, <ProcessRun key={process[0].id} blocks={process} tools={tools} spent={spent} live={live} background={background} activePath={activePath} onOpenFile={onOpenFile} />);
     process = [];
@@ -92,7 +106,10 @@ function renderStream(
         id: block.id,
         kind: "user",
         nodes: [
-          <MessageContent key={block.id} block={block} fromUser />,
+          <article key={block.id} className="conversation-message-row" aria-label="你的消息">
+            <div className="workspace-user-bubble"><MessageMarkdown text={block.text} /></div>
+            <MessageActions text={block.text} completedAt={block.completedAt} />
+          </article>,
         ],
       });
       continue;
@@ -110,22 +127,79 @@ function renderStream(
       ));
       continue;
     }
-    lastReplyEnd = block.completedAt;
+    replies.push(block);
     pushPiece(
       block.id,
-      <MessageContent key={block.id} block={block} streaming={running && block === last} copyable={turnEdits.length === 0} />,
+      <div key={block.id} className="workspace-reply">
+        {running && block === last ? <ResponseStream text={block.text} /> : <MessageMarkdown text={block.text} />}
+      </div>,
     );
   }
   flush();
-  pushTurn();
-  return rows.map((row) => (
-    <div key={row.id} className={row.kind === "user" ? "workspace-user" : "workspace-turn"}>
-      {row.nodes}
-    </div>
-  ));
+  pushTurn(running);
+  return rows.map((row) => row.kind === "user"
+    ? <div key={row.id} className="workspace-user">{row.nodes}</div>
+    : <article key={row.id} className="workspace-turn conversation-message-row" aria-label="助手回复">{row.nodes}</article>);
 }
 
 const messageDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
+
+// Ported from Orca's NativeChatBackgroundTaskRun (MIT, Copyright 2026 Lovecast Inc.).
+// Keep captured command output behind a disclosure and the task state on the row.
+export function CommandTaskDetails({ tool, status }: { tool: ToolCall; status: string }) {
+  const input = tool.input as { command?: unknown } | null;
+  const command = typeof input?.command === "string" ? input.command : null;
+  const result = tool.output;
+  return (
+    <section className="px-2 py-2 text-sm" aria-label="后台命令详情">
+      <header className="mb-2 flex items-start gap-2">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{tool.backgroundAgentTitle}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{status}</span>
+        {!!tool.exitCode && <span className="shrink-0 text-xs text-destructive">退出码 {tool.exitCode}</span>}
+      </header>
+      {command && <pre className="fl-tool-output whitespace-pre-wrap" aria-label="命令">{command}</pre>}
+      <p className="mb-1 mt-2 text-xs text-muted-foreground">输出</p>
+      {result ? <pre className="fl-tool-output whitespace-pre-wrap" aria-label="命令输出">{result}</pre>
+        : <p className="text-xs text-muted-foreground">{tool.state === "running" ? "等待命令输出" : "没有输出"}</p>}
+    </section>
+  );
+}
+
+function BackgroundTaskRun({ tool }: { tool: ToolCall }) {
+  const command = tool.backgroundTaskKind === "command" || (!tool.backgroundTaskKind && tool.command);
+  const status = tool.state === "running" ? "运行中"
+    : tool.state === "completed" ? "已完成"
+    : tool.state === "failed" ? "失败"
+    : tool.state === "cancelled" ? "已停止" : "状态未确认";
+  const output = ["completed", "failed", "cancelled"].includes(tool.state) ? tool.output : null;
+  const input = tool.input as { command?: unknown } | null;
+  const commandText = command && typeof input?.command === "string" ? input.command : null;
+  const label = command ? "后台命令" : "子智能体";
+  const header = <>
+    {tool.state === "running" ? <Spinner size={14} /> : <AppIcon name={command ? "terminal" : "bot"} size={14} aria-hidden />}
+    <span className="min-w-0 truncate">{tool.backgroundAgentTitle}</span>
+    <span className="ml-auto shrink-0 text-xs text-muted-foreground" role="status">{status}</span>
+    {command && !!tool.exitCode && <span className="shrink-0 text-xs text-destructive">退出码 {tool.exitCode}</span>}
+  </>;
+  const id = `conversation-task-${tool.callId}`;
+  if (!output) {
+    return <div id={id} tabIndex={-1} aria-label={label} className="flex min-h-6 min-w-0 items-center gap-2 text-sm text-muted-foreground">{header}</div>;
+  }
+  return (
+    <details id={id} tabIndex={-1} aria-label={label} open={!command} className="conversation-background-task group min-w-0">
+      <summary className="flex min-h-6 min-w-0 cursor-pointer list-none items-center gap-2 rounded-[var(--radius-control)] text-sm text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+        {header}
+        <AppIcon name="chevron-right" size={13} className="shrink-0 group-open:rotate-90" aria-hidden />
+      </summary>
+      {command ? (
+        <div className="fl-tool-output ml-6 mt-1" aria-label="命令输出">
+          {commandText && <div className="mb-1 border-b border-border pb-1">{commandText}</div>}
+          <pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">{output}</pre>
+        </div>
+      ) : <div className="workspace-reply ml-6 mt-1"><MessageMarkdown text={output} /></div>}
+    </details>
+  );
+}
 
 function MessageEndTime({ completedAt }: { completedAt?: number | null }) {
   if (completedAt == null) return null;
@@ -134,23 +208,18 @@ function MessageEndTime({ completedAt }: { completedAt?: number | null }) {
   return <time className="conversation-message-time" dateTime={date.toISOString()}>{messageDate.format(date)}</time>;
 }
 
-function MessageContent({ block, fromUser = false, streaming = false, copyable = true }: { block: Block; fromUser?: boolean; streaming?: boolean; copyable?: boolean }) {
+function MessageActions({ text, completedAt }: { text: string; completedAt?: number | null }) {
   const { copied, copy, failure } = useCopyFeedback();
   return (
-    <article className="conversation-message-row" aria-label={fromUser ? "你的消息" : "助手回复"}>
-      <div className={fromUser ? "workspace-user-bubble" : "workspace-reply"}>
-        {streaming ? <ResponseStream text={block.text} /> : <MessageMarkdown text={block.text} />}
-      </div>
-      {!streaming && copyable && <footer className="conversation-message-actions">
+      <footer className="conversation-message-actions">
           <Tooltip asChild content={failure || (copied ? "已复制" : "复制消息")}>
             <Button type="button" variant="ghost" size="icon-xs"
-              aria-label={copied ? "已复制" : "复制消息"} onClick={() => void copy(block.text)}
+              aria-label={copied ? "已复制" : "复制消息"} onClick={() => void copy(text)}
               icon={<AppIcon name={copied ? "check" : "copy"} size={13} />} />
           </Tooltip>
-        <MessageEndTime completedAt={block.completedAt} />
+        <MessageEndTime completedAt={completedAt} />
         {failure && <span role="alert">{failure}</span>}
-      </footer>}
-    </article>
+      </footer>
   );
 }
 
@@ -407,7 +476,7 @@ function ThoughtBlock({
       {open ? (
         <UICard id={detailId} className="fl-thought-body" tabIndex={0} aria-label="思考详情">
           <div className="fl-thought-text">
-            {running ? <ResponseStream text={text} plain /> : text}
+            {running ? <ResponseStream text={text} plain /> : text.trimEnd()}
           </div>
         </UICard>
       ) : null}

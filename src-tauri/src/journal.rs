@@ -45,6 +45,10 @@ pub struct ToolCall {
     pub input: Value,
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_agent_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_task_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
@@ -62,6 +66,8 @@ pub struct ToolView {
     pub name: String,
     pub call_id: String,
     pub state: String,
+    pub background_agent_title: Option<String>,
+    pub background_task_kind: Option<String>,
     pub verb: Option<String>,
     pub label: String,
     pub target: String,
@@ -98,6 +104,8 @@ pub fn open_tool(
         name,
         call_id: call_id.to_string(),
         state: "running".into(),
+        background_agent_title: None,
+        background_task_kind: None,
         output: None,
         duration_ms: None,
         exit_code: None,
@@ -164,6 +172,8 @@ pub fn view(tool: &ToolCall, now: u64) -> ToolView {
         name: tool.name.clone(),
         call_id: tool.call_id.clone(),
         state: tool.state.clone(),
+        background_agent_title: tool.background_agent_title.clone(),
+        background_task_kind: tool.background_task_kind.clone(),
         input: tool.input.clone(),
         output: tool.output.clone(),
         duration_ms,

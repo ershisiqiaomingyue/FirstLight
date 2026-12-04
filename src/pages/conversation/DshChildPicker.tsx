@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppIcon, Button, Popover, PopoverContent, PopoverTrigger } from "rain-ui";
 import { dshChildName, dshChildStatus, type DshChild } from "./DshActivity";
 
-export function DshChildPicker({ children, connected, selectedId, onSelect }: {
+export function DshChildPicker({ children, connected, selectedId, onSelect, noun = "子智能体", icon = "bot", statusLabel = dshChildStatus, renderDetails }: {
   children: DshChild[];
   connected: boolean;
   selectedId?: string;
   onSelect: (child: DshChild) => void;
+  noun?: string;
+  icon?: "bot" | "terminal";
+  statusLabel?: (child: DshChild, connected: boolean) => string;
+  renderDetails?: (child: DshChild) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string>();
+  const detail = children.find((child) => child.id === detailId);
   const closeTimer = useRef<number>();
   const openedWithPointer = useRef(false);
 
@@ -27,12 +33,13 @@ export function DshChildPicker({ children, connected, selectedId, onSelect }: {
     <Popover open={open} onOpenChange={(next) => {
       clearClose();
       if (next) openedWithPointer.current = false;
+      else setDetailId(undefined);
       setOpen(next);
     }}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="sm" className="conversation-subagents-trigger"
-          aria-label={`${children.length} 个子智能体`}
-          icon={<AppIcon name="bot" size={15} />}
+          aria-label={`${children.length} 个${noun}`}
+          icon={<AppIcon name={icon} size={15} />}
           onPointerEnter={(event) => {
             if (event.pointerType !== "mouse") return;
             clearClose();
@@ -42,26 +49,37 @@ export function DshChildPicker({ children, connected, selectedId, onSelect }: {
             }
           }}
           onPointerLeave={scheduleClose}>
-          {children.length} 个子智能体
+          {children.length} 个{noun}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="conversation-subagents-popover" align="center"
-        aria-label="子智能体列表"
+      <PopoverContent className={detail ? "conversation-subagents-popover conversation-task-detail-popover" : "conversation-subagents-popover"} align="center"
+        aria-label={detail ? `${noun}详情` : `${noun}列表`}
         onOpenAutoFocus={(event) => { if (openedWithPointer.current) event.preventDefault(); }}
         onCloseAutoFocus={(event) => { if (openedWithPointer.current) event.preventDefault(); }}
         onPointerEnter={clearClose} onPointerLeave={scheduleClose}
         onFocusCapture={() => { openedWithPointer.current = false; clearClose(); }}>
-        {children.map((child) => (
+        {detail && renderDetails ? (
+          <>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setDetailId(undefined)}
+              icon={<AppIcon name="chevron-left" size={14} />}>返回{noun}列表</Button>
+            {renderDetails(detail)}
+          </>
+        ) : children.map((child) => (
           <button type="button" key={child.id} className="conversation-subagent-choice"
             aria-current={child.id === selectedId ? "true" : undefined}
             onClick={() => {
               clearClose();
+              if (renderDetails) {
+                openedWithPointer.current = false;
+                setDetailId(child.id);
+                return;
+              }
               setOpen(false);
               onSelect(child);
             }}>
             <span className="conversation-subagent-dot" data-running={(connected && child.status === "running") || undefined} aria-hidden />
             <span className="conversation-subagent-name">{dshChildName(child)}</span>
-            <span className="conversation-subagent-status">{dshChildStatus(child, connected)}</span>
+            <span className="conversation-subagent-status">{statusLabel(child, connected)}</span>
             <AppIcon name="chevron-right" size={13} aria-hidden />
           </button>
         ))}

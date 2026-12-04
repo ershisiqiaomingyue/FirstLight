@@ -59,6 +59,29 @@ impl AcpError {
     pub fn display(&self) -> String {
         self.to_string()
     }
+
+    /// 稳定的诊断类别，供 Debug 与回归记录使用；不包含错误消息中的用户数据。
+    pub fn category(&self) -> &'static str {
+        match self {
+            Self::ProfileNotFound(_) | Self::ProgramMissing { .. } => "missing_entry",
+            Self::Spawn { .. } => "spawn_failed",
+            Self::Initialize(_) => "handshake_failed",
+            Self::Auth(_) => "authentication_failed",
+            Self::SessionNotFound(_) => "session_not_found",
+            Self::SessionBusy { .. } => "session_busy",
+            Self::NotConnected { .. } | Self::ShuttingDown(_) => "connection_unavailable",
+            Self::UnsupportedCapability(_) => "unsupported_capability",
+            Self::Rpc { method, .. } if method == "session/resume" || method == "session/load" => {
+                "session_restore_failed"
+            }
+            Self::Rpc { method, .. } if method == "session/new" => "session_create_failed",
+            Self::Rpc { method, .. } if method == "session/prompt" => "prompt_failed",
+            Self::Rpc { .. } => "rpc_failed",
+            Self::InvalidProfile { .. } => "invalid_profile",
+            Self::PathEscape { .. } => "path_rejected",
+            Self::Store(_) => "storage_failed",
+        }
+    }
 }
 
 pub type AcpResult<T> = Result<T, AcpError>;

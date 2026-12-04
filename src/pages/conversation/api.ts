@@ -34,7 +34,7 @@ export function submitTurn(input: {
   return invoke<Snapshot>("submit_turn", { input });
 }
 
-export function cancelTurn(conversationId: string, turnId: string): Promise<Snapshot> {
+export function cancelTurn(conversationId: string, turnId: string | null): Promise<Snapshot> {
   return invoke<Snapshot>("cancel_turn", { input: { conversationId, turnId } });
 }
 

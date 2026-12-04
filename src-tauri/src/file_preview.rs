@@ -1,8 +1,8 @@
 //! 只读当前工作区里的一个文件，给对话右侧预览用。
 //! 路径先规范化，再确认落在工作区里面，避免 `..` 读到外面。
 
-use std::fs;
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -30,7 +30,11 @@ pub fn contained_file(workspace: &Path, requested: &str) -> Result<PathBuf, Stri
     if raw.as_os_str().is_empty() {
         return Err("没有文件路径".into());
     }
-    let joined = if raw.is_absolute() { raw } else { root.join(raw) };
+    let joined = if raw.is_absolute() {
+        raw
+    } else {
+        root.join(raw)
+    };
     let file = joined
         .canonicalize()
         .map_err(|_| "找不到这个文件".to_string())?;
@@ -57,8 +61,14 @@ fn contained_directory(root: &Path, requested: &str) -> Result<PathBuf, String> 
         root.to_path_buf()
     } else {
         let raw = PathBuf::from(trimmed);
-        let joined = if raw.is_absolute() { raw } else { root.join(raw) };
-        joined.canonicalize().map_err(|_| "找不到这个位置".to_string())?
+        let joined = if raw.is_absolute() {
+            raw
+        } else {
+            root.join(raw)
+        };
+        joined
+            .canonicalize()
+            .map_err(|_| "找不到这个位置".to_string())?
     };
     if !target.starts_with(root) {
         return Err("只能查看当前工作区里的位置".into());
@@ -70,7 +80,9 @@ fn contained_directory(root: &Path, requested: &str) -> Result<PathBuf, String> 
 }
 
 pub fn list_entries(workspace: &Path, requested: &str) -> Result<Vec<WorkspaceEntry>, String> {
-    let root = workspace.canonicalize().map_err(|_| "工作区不存在".to_string())?;
+    let root = workspace
+        .canonicalize()
+        .map_err(|_| "工作区不存在".to_string())?;
     let dir = contained_directory(&root, requested)?;
     let mut entries = Vec::new();
     for item in fs::read_dir(&dir).map_err(|error| format!("打不开这个位置：{error}"))? {
@@ -118,7 +130,10 @@ pub fn list_entries(workspace: &Path, requested: &str) -> Result<Vec<WorkspaceEn
 }
 
 #[tauri::command]
-pub fn list_workspace_entries(workspace: String, path: String) -> Result<Vec<WorkspaceEntry>, String> {
+pub fn list_workspace_entries(
+    workspace: String,
+    path: String,
+) -> Result<Vec<WorkspaceEntry>, String> {
     list_entries(Path::new(&workspace), &path)
 }
 
@@ -187,7 +202,11 @@ pub fn read_preview(workspace: &Path, requested: &str) -> Result<WorkspaceFilePr
         });
     }
     let truncated = bytes.len() > MAX_TEXT_BYTES;
-    let kept = if truncated { &bytes[..MAX_TEXT_BYTES] } else { bytes.as_slice() };
+    let kept = if truncated {
+        &bytes[..MAX_TEXT_BYTES]
+    } else {
+        bytes.as_slice()
+    };
     let text = String::from_utf8_lossy(kept).into_owned();
     Ok(WorkspaceFilePreview {
         path,
@@ -216,7 +235,18 @@ fn image_mime(extension: &str) -> Option<&'static str> {
 fn media_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "mp3" | "wav" | "m4a" | "aac" | "ogg" | "oga" | "flac" | "opus" | "mp4" | "m4v" | "mov" | "webm"
+        "mp3"
+            | "wav"
+            | "m4a"
+            | "aac"
+            | "ogg"
+            | "oga"
+            | "flac"
+            | "opus"
+            | "mp4"
+            | "m4v"
+            | "mov"
+            | "webm"
     )
 }
 
@@ -234,9 +264,18 @@ struct InstalledOpener {
     executable: PathBuf,
 }
 
-fn push_file(found: &mut Vec<InstalledOpener>, id: &'static str, label: &'static str, path: PathBuf) {
+fn push_file(
+    found: &mut Vec<InstalledOpener>,
+    id: &'static str,
+    label: &'static str,
+    path: PathBuf,
+) {
     if path.is_file() {
-        found.push(InstalledOpener { id, label, executable: path });
+        found.push(InstalledOpener {
+            id,
+            label,
+            executable: path,
+        });
     }
 }
 
@@ -246,7 +285,10 @@ fn first_jetbrains(root: &Path, folder_prefix: &str, exe: &str) -> Option<PathBu
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.to_ascii_lowercase().starts_with(&folder_prefix.to_ascii_lowercase()) {
+        if !name
+            .to_ascii_lowercase()
+            .starts_with(&folder_prefix.to_ascii_lowercase())
+        {
             continue;
         }
         let candidate = entry.path().join("bin").join(exe);
@@ -275,13 +317,18 @@ fn extract_opener_icons(openers: &[InstalledOpener]) -> HashMap<String, String> 
     {
         use std::os::windows::process::CommandExt;
 
-        let paths: Vec<_> = openers.iter().map(|opener| {
-            serde_json::json!({
-                "id": opener.id,
-                "path": opener.executable.to_string_lossy(),
+        let paths: Vec<_> = openers
+            .iter()
+            .map(|opener| {
+                serde_json::json!({
+                    "id": opener.id,
+                    "path": opener.executable.to_string_lossy(),
+                })
             })
-        }).collect();
-        let Ok(paths) = serde_json::to_string(&paths) else { return HashMap::new() };
+            .collect();
+        let Ok(paths) = serde_json::to_string(&paths) else {
+            return HashMap::new();
+        };
         let script = r#"
             $ErrorActionPreference = 'Stop'
             Add-Type -AssemblyName System.Drawing
@@ -301,18 +348,34 @@ fn extract_opener_icons(openers: &[InstalledOpener]) -> HashMap<String, String> 
             ConvertTo-Json -InputObject @($result) -Compress
         "#;
         let Ok(output) = Command::new("powershell.exe")
-            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script])
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                script,
+            ])
             .env("FL_OPENER_ICONS", paths)
             .creation_flags(0x08000000)
             .output()
-        else { return HashMap::new() };
-        if !output.status.success() { return HashMap::new() }
+        else {
+            return HashMap::new();
+        };
+        if !output.status.success() {
+            return HashMap::new();
+        }
         let Ok(items) = serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout) else {
             return HashMap::new();
         };
-        return items.into_iter().filter_map(|item| {
-            Some((item.get("id")?.as_str()?.to_string(), item.get("iconDataUrl")?.as_str()?.to_string()))
-        }).collect();
+        return items
+            .into_iter()
+            .filter_map(|item| {
+                Some((
+                    item.get("id")?.as_str()?.to_string(),
+                    item.get("iconDataUrl")?.as_str()?.to_string(),
+                ))
+            })
+            .collect();
     }
     #[cfg(not(windows))]
     {
@@ -326,7 +389,12 @@ fn locate_openers() -> Vec<InstalledOpener> {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
     if let Some(root) = local.as_ref() {
-        push_file(&mut found, "cursor", "Cursor", root.join(r"Programs\cursor\Cursor.exe"));
+        push_file(
+            &mut found,
+            "cursor",
+            "Cursor",
+            root.join(r"Programs\cursor\Cursor.exe"),
+        );
         push_file(&mut found, "zed", "Zed", root.join(r"Programs\Zed\zed.exe"));
     }
     if let Some(root) = program_files.as_ref() {
@@ -339,8 +407,18 @@ fn locate_openers() -> Vec<InstalledOpener> {
         if let Some(path) = first_jetbrains(root, "WebStorm", "webstorm64.exe") {
             push_file(&mut found, "webstorm", "WebStorm", path);
         }
-        push_file(&mut found, "studio", "Android Studio", root.join(r"Android\Android Studio\bin\studio64.exe"));
-        push_file(&mut found, "bash", "Git Bash", root.join(r"Git\git-bash.exe"));
+        push_file(
+            &mut found,
+            "studio",
+            "Android Studio",
+            root.join(r"Android\Android Studio\bin\studio64.exe"),
+        );
+        push_file(
+            &mut found,
+            "bash",
+            "Git Bash",
+            root.join(r"Git\git-bash.exe"),
+        );
     }
     found
 }
@@ -363,7 +441,9 @@ pub fn open_workspace_file(workspace: String, path: String, opener: String) -> R
     let file_text = file.to_string_lossy().to_string();
     let mut command = match opener.as_str() {
         "reveal" => {
-            let parent = file.parent().ok_or_else(|| "找不到文件所在文件夹".to_string())?;
+            let parent = file
+                .parent()
+                .ok_or_else(|| "找不到文件所在文件夹".to_string())?;
             let mut cmd = std::process::Command::new("explorer");
             cmd.arg(parent);
             cmd
@@ -388,7 +468,10 @@ pub fn open_workspace_file(workspace: String, path: String, opener: String) -> R
 }
 
 #[tauri::command]
-pub async fn preview_workspace_file(workspace: String, path: String) -> Result<WorkspaceFilePreview, String> {
+pub async fn preview_workspace_file(
+    workspace: String,
+    path: String,
+) -> Result<WorkspaceFilePreview, String> {
     tokio::task::spawn_blocking(move || read_preview(std::path::Path::new(&workspace), &path))
         .await
         .map_err(|_| "读取文件失败".to_string())?
@@ -426,7 +509,10 @@ mod tests {
 
     #[test]
     fn preview_stays_inside_the_workspace() {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!("firstlight-preview-{stamp}"));
         let nested = root.join("src");
         let outside = std::env::temp_dir().join(format!("firstlight-preview-out-{stamp}"));
@@ -441,9 +527,13 @@ mod tests {
         assert!(contained_file(&root, "src/../../secret.txt").is_err());
 
         let listed = list_entries(&root, "").unwrap();
-        assert!(listed.iter().any(|entry| entry.name == "src" && entry.kind == "dir"));
+        assert!(listed
+            .iter()
+            .any(|entry| entry.name == "src" && entry.kind == "dir"));
         let nested = list_entries(&root, "src").unwrap();
-        assert!(nested.iter().any(|entry| entry.name == "note.md" && entry.kind == "file"));
+        assert!(nested
+            .iter()
+            .any(|entry| entry.name == "note.md" && entry.kind == "file"));
         assert!(list_entries(&root, "../").is_err());
         assert!(list_entries(&root, &outside.join("secret.txt").to_string_lossy()).is_err());
 

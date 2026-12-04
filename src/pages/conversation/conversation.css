@@ -120,7 +120,11 @@
 }
 
 .workspace-user-bubble {
-  max-width: min(82%, 36rem);
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: auto;
   padding: 8px 12px;
   border-radius: var(--radius-panel);
   background: hsl(var(--secondary));
@@ -180,7 +184,8 @@
 .conversation-breadcrumb button:hover,
 .conversation-breadcrumb button:focus-visible { color: hsl(var(--foreground)); }
 .conversation-breadcrumb > span { color: hsl(var(--muted-foreground)); }
-.conversation-header .conversation-subagents-trigger { grid-column: 2; white-space: nowrap; }
+.conversation-task-pickers { grid-column: 2; display: flex; gap: 4px; }
+.conversation-header .conversation-subagents-trigger { white-space: nowrap; }
 .conversation-header:has(.conversation-subagents-trigger) .conversation-header-actions {
   grid-column: 3;
   justify-self: end;
@@ -191,6 +196,11 @@
   max-height: min(360px, var(--radix-popover-content-available-height));
   overflow: auto;
   padding: 5px;
+}
+
+.conversation-task-detail-popover {
+  width: min(480px, calc(100vw - 24px));
+  padding: 8px;
 }
 
 .conversation-subagent-choice {
@@ -990,7 +1000,6 @@
 .conversation-page[data-sidebar-hidden="true"] .workspace-conversation::before { display: none; }
 .conversation-message-row { min-width: 0; max-width: 100%; }
 .workspace-user .conversation-message-row { width: fit-content; max-width: min(82%, 36rem); }
-.workspace-user .conversation-message-row > .workspace-user-bubble { max-width: 100%; white-space: normal; }
 .workspace-user-bubble .message-markdown > p { white-space: pre-wrap; }
 .workspace-thread[data-child-session] .workspace-reply .message-markdown > p { white-space: pre-line; }
 .workspace-reply .message-markdown { white-space: normal; }
@@ -1099,8 +1108,7 @@
 .composer-activity:empty { display: none; }
 
 .composer-elapsed {
-  margin-inline-start: auto;
-  padding-inline-end: 4px;
+  flex: none;
   color: hsl(var(--muted-foreground));
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -1128,7 +1136,8 @@
   line-height: 20px;
 }
 
-.agent-status-pill > span:last-child {
+.agent-status-pill > .agent-status-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1290,4 +1299,19 @@
 
 .prompt-action:disabled {
   color: var(--composer-action-disabled-foreground);
+}
+
+/* Rain UI Select renders its trigger as a combobox button. */
+.new-session-dialog button[role="combobox"] {
+  border-color: transparent;
+  background: var(--composer-action-surface);
+  box-shadow: none;
+}
+
+.new-session-dialog button[role="combobox"]:hover:not(:disabled) {
+  background: var(--composer-control-hover);
+}
+
+.new-session-dialog button[role="combobox"]:is(:focus-visible, [aria-expanded="true"]) {
+  border-color: var(--composer-action-focus);
 }

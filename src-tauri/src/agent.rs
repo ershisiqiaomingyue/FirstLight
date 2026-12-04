@@ -55,6 +55,78 @@ pub(crate) fn launch_program(
         }
     }
 }
+
+/// 供 Debug 展示本次对话实际会使用的 ACP 启动入口。
+pub(crate) struct LaunchDiagnostic {
+    pub program: String,
+    pub args: Vec<String>,
+    pub source: &'static str,
+    pub version: Option<String>,
+}
+
+pub(crate) fn launch_diagnostic(engine_id: &str, preset_id: &str) -> AcpResult<LaunchDiagnostic> {
+    let preset = acp_core::preset_by_id(preset_id)
+        .ok_or_else(|| AcpError::ProfileNotFound(preset_id.to_string()))?;
+    let mut profile = preset.profile.clone();
+    profile.program = launch_program(engine_id, preset_id, agent_catalog::Surface::Chat)?;
+    let fallback = acp_core::launch_fallback(&profile);
+    let profile = fallback.as_ref().unwrap_or(&profile);
+    let (program, args) = acp_core::resolve_launch(profile)?;
+    let (source, version) = if fallback.is_some() {
+        (
+            "固定版本 npx 回退",
+            package_version(preset.npx_package, Some(&PathBuf::from(&program))),
+        )
+    } else {
+        let version = preset.npx_package.and_then(|package| {
+            let (name, _) = split_package_version(package);
+            acp_core::npm::find(name, Some(Path::new(&program))).map(|installed| installed.version)
+        });
+        ("本机 ACP 入口", version)
+    };
+    Ok(LaunchDiagnostic {
+        program,
+        args,
+        source,
+        version,
+    })
+}
+
+fn package_version(package: Option<&str>, program: Option<&Path>) -> Option<String> {
+    let (name, pinned) = split_package_version(package?);
+    acp_core::npm::find(name, program)
+        .map(|installed| installed.version)
+        .or_else(|| pinned.map(str::to_string))
+}
+
+fn split_package_version(package: &str) -> (&str, Option<&str>) {
+    let Some(at) = package.rfind('@') else {
+        return (package, None);
+    };
+    if at == 0 || package[..at].rfind('/').is_some_and(|slash| slash > at) {
+        return (package, None);
+    }
+    (&package[..at], Some(&package[at + 1..]))
+}
+
+fn same_program(left: &str, right: &str) -> bool {
+    fn normalized(program: &str) -> Option<PathBuf> {
+        let path = acp_core::resolve_program(program).ok()?;
+        Some(path.canonicalize().unwrap_or(path))
+    }
+    let (Some(left), Some(right)) = (normalized(left), normalized(right)) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        left.to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
 /// 把「用户上次的选择」按引擎自己声明的顺序排成待下发的 `(option id, 取值)`。
 ///
 /// 顺序不是随便排的：有的引擎换模式会把模型重置回默认档，先切模式再切模型才不会被
@@ -215,7 +287,8 @@ impl AgentBackend {
                 &overlay_path,
             );
             crate::dsh_observer::configure(profile, &store_path)?;
-            if profile.args != previous_args || profile.env != previous_env || saved_index.is_none() {
+            if profile.args != previous_args || profile.env != previous_env || saved_index.is_none()
+            {
                 if let Some(index) = saved_index {
                     saved[index] = profile.clone();
                 } else {
@@ -291,14 +364,15 @@ impl AgentBackend {
             .into_iter()
             .find(|saved| saved.id == preset)
             .ok_or_else(|| AcpError::ProfileNotFound(preset.to_string()))?;
-        if profile.program == desired {
+        let default_args = acp_core::preset_by_id(preset)
+            .map(|entry| entry.profile.args)
+            .unwrap_or_default();
+        if same_program(&profile.program, &desired) && profile.args == default_args {
             return Ok(());
         }
         profile.program = desired;
         // 参数跟着预设走：临时下载那份的 argv 只属于被换掉的那个程序。
-        if let Some(entry) = acp_core::preset_by_id(preset) {
-            profile.args = entry.profile.args;
-        }
+        profile.args = default_args;
         self.manager.upsert_profile(profile).await?;
         self.manager.shutdown_engine(preset).await;
         Ok(())

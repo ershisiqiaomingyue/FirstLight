@@ -13,11 +13,15 @@ fn directory(engine_store: &Path) -> PathBuf {
 }
 
 pub fn has_live_jobs(engine_store: &Path) -> bool {
-    fs::metadata(directory(engine_store).join("events").join("observer.jobs-active"))
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| modified.elapsed().ok())
-        .is_some_and(|elapsed| elapsed < std::time::Duration::from_secs(3))
+    fs::metadata(
+        directory(engine_store)
+            .join("events")
+            .join("observer.jobs-active"),
+    )
+    .and_then(|metadata| metadata.modified())
+    .ok()
+    .and_then(|modified| modified.elapsed().ok())
+    .is_some_and(|elapsed| elapsed < std::time::Duration::from_secs(3))
 }
 
 pub fn configure(profile: &mut acp_core::EngineProfile, engine_store: &Path) -> Result<(), String> {
@@ -28,8 +32,11 @@ pub fn configure(profile: &mut acp_core::EngineProfile, engine_store: &Path) -> 
     fs::write(&plugin, include_str!("dsh-observer.mjs")).map_err(|error| error.to_string())?;
     let name = serde_json::to_string(&plugin.to_string_lossy().replace('\\', "/"))
         .map_err(|error| error.to_string())?;
-    fs::write(&patch, format!("- insert:\n    - id: firstlight-observer\n      name: {name}\n"))
-        .map_err(|error| error.to_string())?;
+    fs::write(
+        &patch,
+        format!("- insert:\n    - id: firstlight-observer\n      name: {name}\n"),
+    )
+    .map_err(|error| error.to_string())?;
     crate::dsh_models::apply_overlay_arg(&mut profile.args, Some(&patch), &patch);
     profile.env.insert(
         "FIRSTLIGHT_DSH_EVENT_DIR".into(),
@@ -45,9 +52,13 @@ pub fn disable(profile: &mut acp_core::EngineProfile, engine_store: &Path) {
 }
 
 pub fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128 && !id.eq_ignore_ascii_case("observer")
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.eq_ignore_ascii_case("observer")
         && id.as_bytes()[0].is_ascii_alphanumeric()
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 pub fn verify_owner(engine_store: &Path, root: &str, id: &str) -> Result<(), String> {
@@ -84,8 +95,13 @@ pub fn request_stop_child(engine_store: &Path, root: &str, child: &str) -> Resul
         return Err("请通过会话的停止按钮停止父会话".into());
     }
     verify_owner(engine_store, root, child)?;
-    fs::write(directory(engine_store).join("events").join(format!("{child}.child-stop")), [])
-        .map_err(|error| error.to_string())
+    fs::write(
+        directory(engine_store)
+            .join("events")
+            .join(format!("{child}.child-stop")),
+        [],
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[derive(Serialize)]
@@ -102,11 +118,17 @@ pub fn read(engine_store: &Path, id: &str, offset: u64) -> Result<Page, String> 
     if !valid_id(id) {
         return Err("无效的 Harness 会话 ID".into());
     }
-    let path = directory(engine_store).join("events").join(format!("{id}.jsonl"));
+    let path = directory(engine_store)
+        .join("events")
+        .join(format!("{id}.jsonl"));
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(Page { next: offset, more: false, records: Vec::new() });
+            return Ok(Page {
+                next: offset,
+                more: false,
+                records: Vec::new(),
+            });
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -115,24 +137,35 @@ pub fn read(engine_store: &Path, id: &str, offset: u64) -> Result<Page, String> 
         return Err("Harness 事件游标已失效，请重新打开会话".into());
     }
     let mut file = BufReader::new(file);
-    file.seek(SeekFrom::Start(offset)).map_err(|error| error.to_string())?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|error| error.to_string())?;
     let mut next = offset;
     let mut records = Vec::new();
     while next - offset < PAGE_BYTES {
         let mut line = Vec::new();
-        (&mut file).take(MAX_RECORD_BYTES + 1).read_until(b'\n', &mut line)
+        (&mut file)
+            .take(MAX_RECORD_BYTES + 1)
+            .read_until(b'\n', &mut line)
             .map_err(|error| error.to_string())?;
         if line.len() as u64 > MAX_RECORD_BYTES {
             return Err("Harness 原生事件超过单条读取上限".into());
         }
         if line.last() != Some(&b'\n') {
-            return Ok(Page { next, more: false, records });
+            return Ok(Page {
+                next,
+                more: false,
+                records,
+            });
         }
         let record = serde_json::from_slice(&line).map_err(|error| error.to_string())?;
         next += line.len() as u64;
         records.push(record);
     }
-    Ok(Page { next, more: next < length, records })
+    Ok(Page {
+        next,
+        more: next < length,
+        records,
+    })
 }
 
 #[cfg(test)]
@@ -142,7 +175,8 @@ mod tests {
 
     #[test]
     fn only_reads_complete_records_and_verifies_child_ancestry() {
-        let root = std::env::temp_dir().join(format!("firstlight-dsh-reader-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("firstlight-dsh-reader-{}", std::process::id()));
         let store = root.join("engines.json");
         let events = directory(&store).join("events");
         fs::create_dir_all(&events).unwrap();
@@ -156,8 +190,12 @@ mod tests {
         fs::write(&log, b"{\"kind\":\"event\"}\n{\"kind\":").unwrap();
         let first = read(&store, "child", 0).unwrap();
         assert_eq!(first.records.len(), 1);
-        fs::OpenOptions::new().append(true).open(&log).unwrap()
-            .write_all(b"\"child\"}\n").unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .write_all(b"\"child\"}\n")
+            .unwrap();
         let next = read(&store, "child", first.next).unwrap();
         assert_eq!(next.records, vec![serde_json::json!({ "kind": "child" })]);
         assert!(read(&store, "child", next.next).unwrap().records.is_empty());

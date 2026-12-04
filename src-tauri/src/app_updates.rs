@@ -3,7 +3,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-const RELEASE_API: &str = "https://api.github.com/repos/ershisiqiaomingyue/FirstLight/releases/latest";
+const RELEASE_API: &str =
+    "https://api.github.com/repos/ershisiqiaomingyue/FirstLight/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/ershisiqiaomingyue/FirstLight/releases/latest";
 
 #[derive(Deserialize)]

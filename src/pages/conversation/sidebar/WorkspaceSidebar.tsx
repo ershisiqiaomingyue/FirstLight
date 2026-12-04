@@ -176,7 +176,7 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
             </>
           ) : null}
           <Tooltip asChild content="打开项目目录">
-            <Button variant="ghost" size="icon-xs" icon={<AppIcon name="plus" />} aria-label="添加项目" onClick={onAddProject} />
+            <Button variant="ghost" size="icon-xs" className="workspace-add-action" icon={<AppIcon name="plus" />} aria-label="添加项目" onClick={onAddProject} />
           </Tooltip>
         </div>
         {showPreviewProject ? (
@@ -228,7 +228,7 @@ export function WorkspaceSidebar({ sessions, openedProjects, defaultWorkspace, s
               <Button
                 variant="ghost"
                 size="icon-xs"
-                className="workspace-project-add"
+                className="workspace-add-action workspace-project-add"
                 icon={<AppIcon name="plus" />}
                 aria-label={`在 ${workspaceName(path)} 中新建会话`}
                 onClick={(event) => {

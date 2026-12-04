@@ -23,6 +23,8 @@ export interface ToolCall {
   name: string;
   callId: string;
   state: "running" | "completed" | "failed" | string;
+  backgroundAgentTitle?: string | null;
+  backgroundTaskKind?: "command" | "subagent" | null;
   verb: string | null;
   label: string;
   target: string;

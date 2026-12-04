@@ -4,7 +4,7 @@ import {
   AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuPortal, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSub, DropdownMenuSubContent,
-  DropdownMenuSubTrigger, DropdownMenuTrigger, DropdownMenuSeparator, ProviderLogo, PROVIDER_NAMES, Select, Tooltip,
+  DropdownMenuSubTrigger, DropdownMenuTrigger, DropdownMenuSeparator, ProviderLogo, PROVIDER_NAMES, Select, Spinner, Tooltip,
   type ProviderId, type SelectOption,
 } from "rain-ui";
 import type { Engine, Option } from "./types";
@@ -185,14 +185,30 @@ export function ModePicker({ mode, disabled, onOptionChange }: ControlProps & { 
   );
 }
 
-export function ModelPicker({ engineId, model, effort, effortHint, disabled, onOptionChange }: ControlProps & {
+export function ModelPicker({ engineId, model, effort, effortHint, disabled, loading, onRefresh, onOptionChange }: ControlProps & {
   engineId: string;
   model?: Option;
   effort?: Option;
   effortHint?: string;
+  loading?: boolean;
+  onRefresh: () => void;
 }) {
   const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
-  if (!model && !effort) return null;
+  if (!model && !effort) {
+    return (
+      <Tooltip asChild content={loading ? "正在读取智能体的模型列表" : "没有加载到模型，点击重试"}>
+        <span className="inline-flex shrink-0">
+          <Button variant="secondary" size="sm" disabled={disabled || loading} onClick={onRefresh}
+            aria-label={loading ? "正在读取模型" : "重新读取模型"}
+            icon={<AgentIcon id={engineId} />}
+            className="prompt-control prompt-model-control max-w-44 rounded-full">
+            <span className="truncate">{loading ? "读取模型中" : "重新读取模型"}</span>
+            {loading ? <Spinner size={13} /> : <AppIcon name="refresh" size={12} aria-hidden />}
+          </Button>
+        </span>
+      </Tooltip>
+    );
+  }
   const submenuSpacing = {
     sideOffset: 4,
     collisionPadding: 12,
