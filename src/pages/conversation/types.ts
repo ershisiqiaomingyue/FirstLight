@@ -9,7 +9,11 @@ export interface Engine {
   installHint: string;
   supportsChat: boolean;
   cliPath: string | null;
+  /** 对话实际启动的 ACP 程序。 */
+  acpPath: string | null;
   appPath: string | null;
+  /** 命中的命令行就在桌面应用目录里：应用自带运行时，没有单独的命令行可选。 */
+  bundledCli: boolean;
 }
 
 /** Orca journal 的 tool-call 行。标题由后端按工具类别现算，命令和输出分开存。 */

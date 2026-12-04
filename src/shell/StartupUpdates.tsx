@@ -31,17 +31,17 @@ const previewUpdates: Updates = {
 async function checkInstalledAgents(): Promise<AgentUpdate[]> {
   // The backend probes installed agents before the desktop window is created.
   const { engines } = await loadSnapshot();
-  const installed = engines.filter((engine) => engine.cliPath || engine.appPath);
+  const installed = engines.filter((engine) => engine.cliPath || engine.acpPath || engine.appPath);
   const results: (AgentUpdate | undefined)[] = new Array(installed.length);
   let next = 0;
   async function worker() {
     while (next < installed.length) {
       const index = next++;
-      const { id, name, installKind, cliPath, appPath } = installed[index];
+      const { id, name, installKind, cliPath, acpPath, appPath } = installed[index];
       const versions = await readAgentVersions(id).catch(() => null);
       if (versions?.updateAvailable && versions.local && versions.remote) {
         results[index] = {
-          id, name, channel: installKind, updatable: canUpdateInApp({ installKind, cliPath, appPath }),
+          id, name, channel: installKind, updatable: canUpdateInApp({ installKind, cliPath, acpPath, appPath }),
           local: versions.local, remote: versions.remote,
         };
       }

@@ -171,6 +171,16 @@ pub fn builtin_presets() -> Vec<EnginePreset> {
     ]
 }
 
+/// 按预设 id 取一份预设(智能体目录里的 `Integration::Acp.preset` 就是它)。
+///
+/// 用来判断「这家本机到底有没有可执行的 ACP 入口」:装了适配器包就算能对话,
+/// 不必等厂商 CLI 也在 PATH 上。
+pub fn preset_by_id(id: &str) -> Option<EnginePreset> {
+    builtin_presets()
+        .into_iter()
+        .find(|preset| preset.profile.id == id)
+}
+
 /// 探测结果:找到的引擎入口(只有真的找得到才会出现在这个列表里)。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -359,7 +369,7 @@ pub fn detect_engines() -> Vec<DetectedEngine> {
         .collect()
 }
 
-fn probe_dirs() -> Vec<PathBuf> {
+pub(crate) fn probe_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(paths) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&paths));

@@ -678,3 +678,27 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - `AGENTS.md` 记规则：只更新 CLI、判定单点写在 `updateEligibility.ts`、按通道并行不改全局单队列、远程不比本地新时不画箭头；`design.md` 同步两行行型、两种环尺寸（面板 `size-8` 带百分比 / 设置按钮 `size-4` 不带数字）和桌面应用只提示。
 - 验证：`npm run build` 通过；`npm test` 27/27；`cargo test --manifest-path src-tauri\Cargo.toml --lib` 27/27；`cargo test --manifest-path crates\Cargo.toml` 34 + 6 + 9 全过；`git diff --check` 无输出。CUA 开发版窗口 pid 37240 / window_id 600204：点「重新检测」后 Grok CLI 只写「本地 2.0.7」、WorkBuddy 只写「本地 5.11.3」（不再出现倒退箭头），Qoder、ZCode 行显示「在应用内更新」，Claude Code、Gemini CLI 仍有「更新」按钮；右下角面板四行与设置页一致（Screenshot：`%TEMP%\fl-agents-final.png`、`%TEMP%\fl-panel-open.png`）。
 - 未验证与已知缺口：真实 npm / winget 更新本轮没触发（不去动用户已装环境），所以「桌面应用被拒更新」只有单测覆盖、没有真机请求；Codex 行显示「本地 版本未知」——本机只有 `AppData\Local\Programs\Codex++` 这个 GUI 程序，PATH 和常见 npm/pnpm 全局目录里都没有 `codex.cmd`，取不到版本号，非本轮引入；安装探针曾全局装 `opencode-ai`，需要时 `npm uninstall -g opencode-ai` 清掉。
+
+## 使用方式回到行内，版本行跟着它走（2026-12-05）
+
+用户原话：「把之前的 select 的 cli 和应用切换放回来，我切换为应用，他应该去识别应用的版本。cli 就 cli 的版本」，同一条里还有「hover 配色不对」和「tooltip 这个删除掉」。
+
+- `src/pages/settings/agentSurface.ts`（新）：`app` / `cli` 两种使用方式存在 `firstlight.agent-surface`。`surfaceChoices` 只在应用和命令行都探测到时给两个选项，只有一种就不摆选择器；`agentSurface` 保存值失效时回落到第一个可用项，订阅接口让同屏的地方一起跟上。
+- `src-tauri/src/agent_packages.rs`：`AgentVersions` 加 `app_version`，三条通道都填——npm 通道取桌面版本，WinGet 通道的 local 依次看桌面目录自报版本、应用版本、CLI 版本，没有包可比的通道只带应用版本。`desktop_version` 读主程序 `VersionInfo.ProductVersion`（只跑一次 PowerShell，超时 6s），`app_executable` 跳过 `Uninstall` / `Setup` / `Crash` / `Repair` / `Elevate` 这类同名程序，名字对不上时退到体积最大的 exe。
+- 同文件新增 `short_version`：文件版本常多带一段构建号（ZCode 报 `4.0.0.10870`，winget 报 `4.0.0`），界面上按应用自己的写法显示三段，`2.1.335` 这种本来就是三段的原样保留；只用在桌面版本上，CLI 的 `--version` 输出不动。
+- `src/pages/settings/AgentSettings.tsx`：行右恢复「使用方式」`Select`（`size="sm"`、`settings-select w-20`，选项说明写清看哪边的版本），`versionLinesFor` 按选中的安装出内容——选应用只写「应用 · 4.0.0（→ 远程）」，选命令行才列「引擎」和「对话适配器」两行；应用行的远程版本只取 WinGet 通道的，npm 的远程版本属于包，不能拿来画应用的箭头。
+- `src/shell/updateEligibility.ts`：`surface === "app"` 直接返回 `false`，选了应用的行不出现「更新」按钮，只留「在应用内更新」；`tests/updateEligibility.test.mts` 补一条「选了应用就不给应用内更新，哪怕命令行也用 npm 装着」。
+- 配色：整行展开的点击面不再用 `bg-muted/25`，改由 `settings.css` 的 `.settings-row:hover` 叠 5% `--foreground`；那层 `Tooltip`（「配置默认模型与交互方式」/「收起配置」）删掉，无障碍名走 `aria-label`。
+- `design.md` 同步：版本行前缀的含义（引擎 / 对话适配器 / 应用）、使用方式选择器与版本行的绑定关系、应用版本显示三段、整行 hover 只叠前景色不用 muted。
+- 验证：`cargo test --lib` 29/29（`agent_packages` 5 条，含新增 `app_version_shows_what_the_app_shows`）；`cargo check --all-targets` 通过；`pnpm test` 30/30；`pnpm exec tsc --noEmit` 仍是 65 条存量 TS2322（Rain UI `ButtonProps` 类型漂移），改动文件里只有 `AgentSettings.tsx` 原有的 4 条 Button 报错，`agentSurface.ts`、`updateEligibility.ts`、`conversation/api.ts`、`conversation/types.ts` 均干净；`git diff --check` 无输出。Rain UI `Select` 的 props 已核对（`options[{value,label,description}]`、`value`、`onChange(val: string)`、`size`、`className`、`aria-label` 全在）。
+- 未验证：CUA 没做成画面验收——开发版窗口 pid 33340 / window_id 728904 处于最小化（bounds 292x39），无障碍树能读、截图和点击都被 `window_minimized` 拒掉；恢复窗口和切前台需要用户授权。所以「版本行随选择切换」和「hover 看着对不对」目前只有代码、类型和单测证据。`EngineDto` 没有加 `appVersion`：设置页读的是 `agent_versions` 返回值（已带 `appVersion`），`engines` 只提供 `appPath`。
+
+## 使用方式认得出 Store 应用，应用自带的命令行不再冒充 CLI（2026-12-05）
+
+- 截图里三个问题一起修：下拉说明被截成「看…」；DeepSeek Harness 只该有「应用」；Claude 和 Codex 明明装着应用却不给「应用」。
+- `crates/agent-catalog/src/presence.rs`：`AgentEntry.app_packages` 之前没人读，现在真读——Store / MSIX 装的桌面应用不在 `Programs` 下，按 `HKCU\Software\Classes\Local Settings\...\AppModel\Repository\Packages` 里的包名整段相等来认，版本直接取包名里的那一段（就是应用界面上的写法）。`OpenAI.Codex` 与 `OpenAI.CodexPrimaryRuntime.v26-…` 是两个包，只认前者。本机 Claude 同时登记着 `Claude`（6.28899.6.0，11/28）和 `AnthropicPBC.Claude`（18.19841.1.0，12/04）两份，按目录改动时间取新的，选到 18.19841.1.0。`PackageRootFolder` 读不到时退回 `C:\Program Files\WindowsApps\<完整包名>`，不做可执行文件探测——那个目录普通权限读不了，探了只会把真装的说成没装。
+- `AgentPresence` 加了 `app_version` 和 `bundled`。`bundled` 是「命中的命令行就在这个应用目录里」：DeepSeek Harness 的 `dsh.cmd` 在应用自己的 `resources\runtime\cli\bin` 下，那是应用自带的运行时。`EngineDto.bundled_cli` → `Engine.bundledCli` → `src/pages/settings/agentSurface.ts` 的 `surfaceChoices()`，这种条目只给「应用」，不给一个装了也没法单独升级的「命令行」。
+- `src/pages/settings/AgentSettings.tsx`：使用方式的下拉给了 `contentClassName="w-56"`，说明缩成「读应用自己报的版本」「读命令行与对话适配器」，整句显示。
+- `src-tauri/src/agent_packages.rs`：`versions()` 先看 `presence.app_version`（注册表里就有，不必再起 PowerShell 读文件版本），没有才走原来的 `desktop_version`。
+- 验证：`cargo test -p agent-catalog` 12/12（含新增的 `msix_package_name_is_matched_as_a_whole_segment`、`cli_inside_the_app_is_bundled`）；`cargo check --manifest-path src-tauri/Cargo.toml` 通过（winreg 0.55 进 `crates/Cargo.lock`）；临时探针（跑完即删）实测 `claude app=…AnthropicPBC.Claude_18.19841.1.0… ver=18.19841.1.0`、`codex app=…OpenAI.Codex_26.1123.13983.0… ver=26.1123.13983.0`、`dsh app=…\DeepSeek Harness bundled=true`；`pnpm exec tsc --noEmit` 仍是 65 条存量 TS2322，改动文件无新增。
+- 未验证：界面上的实际效果还是没做成画面验收，窗口最小化、切前台要授权；这轮结论只有编译、单测和探针输出。

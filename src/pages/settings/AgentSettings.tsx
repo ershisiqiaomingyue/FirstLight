@@ -10,6 +10,7 @@ import { AgentIcon, optionChoices } from "../conversation/pickers";
 import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
 import type { Engine, Option } from "../conversation/types";
 import { agentMode, setAgentMode, subscribeAgentModes } from "./agentMode";
+import { agentSurface, setAgentSurface, subscribeAgentSurfaces, surfaceChoices, type AgentSurface } from "./agentSurface";
 import { forgetChoice, rememberedChoices, rememberChoice } from "../conversation/enginePrefs";
 import { Spokes } from "./Spokes";
 
@@ -22,11 +23,11 @@ const optionLabels: Record<string, string> = {
 };
 
 /**
- * 「已安装」看的是本机有没有路径，不是引擎能不能聊：
- * 只装了 CLI 的那几家也算装好了，只是没接进对话页。
+ * 「已安装」看的是本机有没有任一条运行入口：对话用的程序、厂商命令行、桌面应用。
+ * 只装了桌面应用的那几家也算装好了，只是还没接进对话页。
  */
 function isInstalled(engine: Engine): boolean {
-  return Boolean(engine.cliPath || engine.appPath);
+  return Boolean(engine.acpPath || engine.cliPath || engine.appPath);
 }
 
 /**
@@ -51,8 +52,16 @@ export function AgentSettings({ active }: { active: boolean }) {
   const [optionsErrors, setOptionsErrors] = useState<Record<string, string>>({});
   const desktop = isTauri();
 
-  // 选择器改的是本机偏好，订阅一下，同屏的其它地方能立刻跟上。
-  useEffect(() => subscribeAgentModes(() => setVersion((value) => value + 1)), []);
+  // 两个选择器改的都是本机偏好，订阅一下，同屏的其它地方能立刻跟上。
+  useEffect(() => {
+    const bump = () => setVersion((value) => value + 1);
+    const stopModes = subscribeAgentModes(bump);
+    const stopSurfaces = subscribeAgentSurfaces(bump);
+    return () => {
+      stopModes();
+      stopSurfaces();
+    };
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -236,6 +245,48 @@ export function AgentSettings({ active }: { active: boolean }) {
   );
 }
 
+/**
+ * 版本行只认这一行选中的那种安装：选了应用就看应用报的版本，选了命令行才看包。
+ *
+ * 一个智能体可能同时装着桌面应用和命令行，两边各自往前走，混在一行里会让人以为
+ * 「引擎 2.1.335 → 2.1.336」是应用的版本。命令行下面还可能有两个包：厂商的引擎负责
+ * 干活，对话适配器把它接到 ACP 上，两个包各占一行，箭头也各按自己的版本判断。
+ */
+function versionLinesFor(
+  engine: Engine,
+  installed: boolean,
+  versions: AgentVersions | null | undefined,
+  surface: AgentSurface,
+): string[] {
+  if (!installed) {
+    return [engine.installKind === "winget" ? "通过 WinGet 安装" : "通过 npm 安装"];
+  }
+  if (surface === "app") {
+    const local = versions?.appVersion ?? (versions === undefined ? "检测中…" : "版本未知");
+    // winget 通道的远程版本就是这个应用的最新版；npm 通道的远程版本属于命令行的包，不能拿来画箭头。
+    const remote = engine.installKind === "winget" ? versions?.remote : null;
+    return [versions?.updateAvailable && remote
+      ? `应用 · ${local} → ${remote}`
+      : `应用 · ${local}`];
+  }
+  const packages = versions?.packages ?? [];
+  if (packages.length === 0) {
+    // 桌面应用和 WinGet 通道没有分包，只有本机这一个版本；远程不比本地新时不画箭头。
+    const label = engine.appPath && !engine.cliPath ? "应用" : "引擎";
+    const local = versions?.local ?? (versions === undefined ? "检测中…" : "版本未知");
+    return [versions?.updateAvailable && versions.remote
+      ? `${label} · ${local} → ${versions.remote}`
+      : `${label} · ${local}`];
+  }
+  return packages.map((entry) => {
+    const label = entry.role === "acp" ? "对话适配器" : "引擎";
+    const local = entry.local ?? "版本未知";
+    return entry.updateAvailable && entry.remote
+      ? `${label} · ${local} → ${entry.remote}`
+      : `${label} · ${local}`;
+  });
+}
+
 function EngineRow({
   engine,
   installed,
@@ -271,40 +322,51 @@ function EngineRow({
 }) {
   const { request, dialog } = useFullAccessConfirm();
   const configurable = (agentOptions ?? []).filter((option) => optionLabels[option.kind] && option.choices.length > 0);
-  // 只有真的有更新时才写远程版本：桌面应用的 winget 版本号有时比本地低，箭头会误导。
-  const showRemote = Boolean(versions?.updateAvailable);
+  // 这一行认哪个安装：应用和命令行都在时才让人选，只有一种就不摆选择器。
+  const surfaces = surfaceChoices(engine);
+  const surface = agentSurface(engine);
   // 只有命令行能在应用内更新；桌面应用交给它自己的更新机制。
-  const canUpdate = canUpdateInApp(engine);
-  // 第二行只放版本：装了就写本地，有新版本再补远程；没装写安装通道。
-  const local = versions?.local ?? (versions === undefined ? "检测中…" : "版本未知");
-  const versionLine = !installed
-    ? (engine.installKind === "winget" ? "通过 WinGet 安装" : "通过 npm 安装")
-    : showRemote
-      ? `本地 ${local} → 远程 ${versions?.remote}`
-      : `本地 ${local}`;
+  const canUpdate = canUpdateInApp({ ...engine, surface });
+  // 卡片里只放版本：装了就一个包一行，没装写安装通道。
+  const versionLines = versionLinesFor(engine, installed, versions, surface);
 
   return (
     <li className="px-4 py-3.5">
       <div className="relative -mx-2 -my-1 flex min-h-9 items-center justify-between gap-4 rounded-lg px-2 py-1">
         {engine.supportsChat ? (
-          <Tooltip asChild content={expanded ? "收起配置" : "配置默认模型与交互方式"}>
           <button
             type="button"
-            className="absolute inset-0 z-0 rounded-lg transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="settings-row absolute inset-0 z-0 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`${engine.name}${expanded ? "收起" : "展开"}默认配置`}
             aria-expanded={expanded}
             onClick={onExpand}
           />
-          </Tooltip>
         ) : null}
         <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
           <AgentIcon id={engine.id} />
           <div className="min-w-0">
             <p className="truncate text-sm">{engine.name}</p>
-            <p className="truncate text-xs tabular-nums text-muted-foreground">{versionLine}</p>
+            {versionLines.map((line) => (
+              <p key={line} className="truncate text-xs tabular-nums text-muted-foreground">{line}</p>
+            ))}
           </div>
         </div>
         <div className="relative z-10 flex shrink-0 items-center gap-2">
+          {surfaces.length > 1 ? (
+            <Select
+              options={surfaces.map((value) => ({
+                value,
+                label: value === "app" ? "应用" : "命令行",
+                description: value === "app" ? "读应用自己报的版本" : "读命令行与对话适配器",
+              }))}
+              value={surface}
+              onChange={(value) => setAgentSurface(engine.id, value as AgentSurface)}
+              aria-label={`${engine.name} 使用方式`}
+              size="sm"
+              className="settings-select w-20"
+              contentClassName="w-56"
+            />
+          ) : null}
           {!installed || busy || (canUpdate && versions?.updateAvailable) ? (
             <Button variant="secondary" size="sm" className="settings-action" disabled={disabled} aria-busy={busy}
               icon={busy ? <AnimatedCircularProgressBar className="size-4" showValue={false} value={phasePercent(phase)} gaugePrimaryColor="hsl(var(--primary))" gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)" /> : undefined}
@@ -312,7 +374,7 @@ function EngineRow({
               {installed ? (busy ? (phase === "verifying" ? "验证中" : "更新中") : "更新") : (busy ? (phase === "verifying" ? "验证中" : "安装中") : "安装")}
             </Button>
           ) : versions?.updateAvailable ? (
-            <Tooltip content={`FirstLight 只更新命令行。${engine.name} 是桌面应用，请在它自己的界面里更新。`}>
+            <Tooltip content={`FirstLight 不代为升级桌面应用。请在 ${engine.name} 自己的界面里更新。`}>
               <span tabIndex={0} className="shrink-0 cursor-help text-xs text-muted-foreground">在应用内更新</span>
             </Tooltip>
           ) : null}
@@ -408,9 +470,12 @@ function EngineRow({
           ) : null}
           {dialog}
 
-          {(engine.cliPath || engine.appPath) ? (
+          {(engine.acpPath || engine.cliPath || engine.appPath) ? (
             <div className="mt-4 border-t border-border/70 pt-3">
               <p className="text-xs font-medium">检测到的运行入口</p>
+              {engine.acpPath && <Tooltip asChild content={engine.acpPath}>
+                <p className="mt-1 truncate text-xs text-muted-foreground">对话程序 · {engine.acpPath}</p>
+              </Tooltip>}
               {engine.cliPath && <Tooltip asChild content={engine.cliPath}>
                 <p className="mt-1 truncate text-xs text-muted-foreground">CLI · {engine.cliPath}</p>
               </Tooltip>}

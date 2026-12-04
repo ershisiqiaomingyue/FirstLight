@@ -10,7 +10,9 @@ mod catalog;
 mod options;
 mod presence;
 
-pub use catalog::{by_tier, catalog, find, AgentEntry, InstallMethod, Integration, Tier};
+pub use catalog::{
+    by_tier, catalog, find, AgentEntry, InstallMethod, Integration, NpmPackage, Tier,
+};
 pub use options::{
     controls_from_options, OptionChoice, OptionKind, SessionControls, SessionOption,
 };

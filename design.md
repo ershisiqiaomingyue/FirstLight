@@ -35,7 +35,7 @@ Rain UI 是主题基础。页面和通用控件使用 `bg-background`、`bg-card
 
 对话侧栏和右侧主区共用同一底色。Bots 的选项和新增菜单由 Rain UI 菜单组件实现，从图标右侧展开。排序与新建 Bot 使用二级菜单，暂停和休眠筛选在浮窗内即时生效。
 
-Orca 参考检出位于项目根目录的 `tmp/orca`。侧栏参考提交 `857de27285587cb03e5187aa38560ddc086ebc9e` 中的 `src/renderer/src/components/bots/BotSidebarRow.tsx` 和 `SidebarBotsSection.tsx`。侧栏 Bot 头像用 FirstLight 自己的一套，放在 `src/assets/bots`。[Orca 参考提交](https://github.com/stablyai/orca/tree/857de27285587cb03e5187aa38560ddc086ebc9e)
+Orca 参考检出位于本机 `D:\workspace\tmp\orca-main`（仓库外，避免 Vite 递归监听）。侧栏参考提交 `857de27285587cb03e5187aa38560ddc086ebc9e` 中的 `src/renderer/src/components/bots/BotSidebarRow.tsx` 和 `SidebarBotsSection.tsx`。侧栏 Bot 头像用 FirstLight 自己的一套，放在 `src/assets/bots`。[Orca 参考提交](https://github.com/stablyai/orca/tree/857de27285587cb03e5187aa38560ddc086ebc9e)
 
 对话页在侧栏与主区之间用一条上下留白的细线区分区域。新建对话入口放在顶部的「文件」菜单。对话空状态的 Bot Avatar 放在主标题上方，作为主区的视觉焦点。输入框悬浮在对话滚动区上方，用半透明底色、背景模糊和柔和边缘形成磨砂效果。
 
@@ -43,7 +43,11 @@ Orca 参考检出位于项目根目录的 `tmp/orca`。侧栏参考提交 `857de
 
 设置从主导航底部齿轮或「视图」菜单进入，使用桌面共享内容卡。布局参考 AndroidToolkit 的 SettingsModal。左侧容纳设置标题、搜索和分组导航，宽度在 180–240 CSS px 之间。右侧采用居中限宽内容栏并独立滚动，窄窗时分类排在内容上方。默认打开「外观」，分类导航使用 Rain UI 控件和主题。外观卡片和智能体分组共用内容区底色和细描边。每个可对话智能体的标题行可点击或键盘聚焦展开配置，安装、更新和启用开关各自独立操作，展开箭头在最右侧，从主页入口返回原对话。「智能体」分类自动检测本机安装的 CLI 与应用，按目录分档列出，收起时显示品牌图标和名称；缺的按目录里的 WinGet 或 npm 包提供一键安装。右侧启用开关决定智能体是否出现在新对话选择器里，偏好保存在本机。未接入对话的智能体开关保持禁用，鼠标悬停和键盘聚焦时通过 Rain UI Tooltip 说明检测到的安装入口及当前接入状态。主题、默认模型和交互档位 Select 共用同一底色与尺寸。展开后可以刷新该智能体通过 ACP 提供的模型与档位，并设置新会话默认模型、思考强度和交互模式。刷新必须在隔离的新 ACP 进程中重新建立会话，避免读取仍运行的旧进程缓存，也不能中断已有对话；刷新结果由后端统一发布，设置、已有对话和新会话共用最新模型目录。空列表清空候选，刷新不修改已有对话的模型选择和思考强度。刷新时仅在按钮内显示 Layro `Spokes` 转圈，空闲态不显示旋转箭头，完成或失败通过 Sonner 反馈；跟随系统减少动态效果设置。[Layro Spokes](https://layro.dev/@turbostarter/spokes)（MIT，来源：[Loading UI](https://github.com/turbostarter/loading-ui/blob/main/src/registry/components/loading-ui/spokes.tsx)）。这些默认值复用本机的会话偏好。运行入口只读展示本机 CLI / 应用路径。启动参数、环境变量和权限开关由各家适配器以不同方式定义，当前没有统一的 per-agent 覆盖能力，因此不展示不可生效的编辑框。
 
-每次打开「智能体」分类时检测本机安装和发行版本。每行只排两行文字：第一行品牌图标加名称，第二行「本地 x」；远程确实更新时写成「本地 x → 远程 y」，远程版本比本地低或读不出版本时不画箭头，免得把「更旧」说成可更新。安装与更新期间在按钮内显示圆形进度条 `AnimatedCircularProgressBar`，完毕后重新检测并刷新本地版本。ZCode 的桌面安装使用 WinGet，探测默认桌面安装目录。
+每次打开「智能体」分类时检测本机安装和发行版本。每行只排两行文字：第一行品牌图标加名称，第二行是版本行，前缀说明这份版本属于谁——「引擎」是厂商引擎包，「对话适配器」是接到 ACP 的桥，「应用」是桌面程序；远程确实更新时写成「本地 x → 远程 y」，远程版本比本地低或读不出版本时不画箭头，免得把「更旧」说成可更新。应用和命令行都装着的智能体在行右列出「使用方式」选择器，版本行跟这一行选中的安装走：选应用只显示应用自己报的版本，选命令行才列引擎和对话适配器两个包，两边的版本不混在一行。应用版本按应用界面上的写法显示三段（`4.0.0`），文件版本里多出来的构建号（`4.0.0.10870`）丢掉再比较。安装与更新期间在按钮内显示圆形进度条 `AnimatedCircularProgressBar`，完毕后重新检测并刷新本地版本。ZCode 的桌面安装使用 WinGet，探测默认桌面安装目录。
+
+桌面应用有三种装法，探测各走各的路：`Programs` 下的安装目录要有可执行文件才算装了；Store / MSIX 装的（Claude、ChatGPT 里的 Codex）不在 `Programs` 下、安装目录也读不了，按注册表里登记的包名整段相等来认（`OpenAI.Codex` 和它自己的运行时包是两个包），版本直接用包里登记的版本，同名包不止一个时取最近改动过的那个。命令行入口落在该应用目录里时（DeepSeek Harness 的 `dsh` 在应用自己的 `resources\runtime\cli` 下），那是应用自带的运行时，没有单独装、单独升级的余地：使用方式只给「应用」一项，不再摆一个选不动的「命令行」。使用方式的下拉比触发器那 80px 宽，选项说明整句显示，不截成「看…」。
+
+整行可展开的那层点击面不铺底色，鼠标悬停和键盘聚焦只叠一层 5% 前景色（`.settings-row`），焦点用 `ring` 描边。不要用 `bg-muted/NN`：muted 是填充色，压在设置面板底色上既脏又不跟深浅主题走。
 
 只有 CLI 包在本应用内更新：npm 装的直接跑包管理器，WinGet 且只探测到 CLI 的（例如只装了 CLI 变体的 Qoder）也一样。探测到桌面应用的智能体不给更新按钮，只在原位提示「在应用内更新」——桌面程序有自己的升级流程（重新下载、校验签名、重启），由应用代跑 WinGet 会把正在用的程序换掉。判定只写在一处 `src/shell/updateEligibility.ts`，后端 `agent_packages::updating_cli_only` 用同一规则兜底，绕过界面直接 invoke 也更新不了。
 

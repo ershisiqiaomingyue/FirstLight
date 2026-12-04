@@ -47,8 +47,15 @@ export function DebugPanel({
     }
   }
 
-  function describeEngine(engine: { name: string; tier: string; cliPath: string | null; appPath: string | null }) {
+  function describeEngine(engine: {
+    name: string;
+    tier: string;
+    acpPath: string | null;
+    cliPath: string | null;
+    appPath: string | null;
+  }) {
     const channels = [
+      engine.acpPath ? `对话 ${engine.acpPath}` : "无对话程序",
       engine.cliPath ? `CLI ${engine.cliPath}` : "无 CLI",
       engine.appPath ? `应用 ${engine.appPath}` : "无应用",
     ];

@@ -106,10 +106,46 @@ pub struct AgentEntry {
     pub cli: &'static [&'static str],
     /// 必须同时存在的陪跑命令（`dsh-tui` 要 `dsh` 才算能跑）。
     pub cli_required: &'static [&'static str],
+    /// 真正的 ACP 入口是哪个 npm 包：厂商 CLI 自己没有 ACP 入口时，入口是适配器包，
+    /// 而且适配器自带运行时（`codex-acp` 依赖 `@openai/codex`，`claude-agent-acp`
+    /// 自带 SDK），装了它就够对话，不必等厂商 CLI。`dsh` / `gemini` / `opencode`
+    /// 的 CLI 本身就是入口，这里写 `None`。
+    pub acp_package: Option<&'static str>,
     /// 桌面应用的安装目录名，相对 `%LOCALAPPDATA%\Programs` 与 `Program Files`。
     pub app_dirs: &'static [&'static str],
+    /// MSIX/Store 装的桌面应用包名：完整包名 `<包名>_<版本>_<架构>__<发布者>` 的包名段。
+    ///
+    /// Store 装的 Claude、ChatGPT（Codex 在里面）不在 `Programs` 下，安装目录也读不了，
+    /// 只能按注册的包名认。包名要整段相等：`OpenAI.Codex` 和它的运行时包是两个包。
+    pub app_packages: &'static [&'static str],
     pub install: InstallMethod,
     pub notes: &'static str,
+}
+
+/// npm 通道里的一个包：装了什么、用在哪里。
+///
+/// 一个智能体最多两个包：厂商 CLI（用来在终端里用它）和 ACP 适配器（用来在
+/// 对话页用它）。版本要分开看，所以这里保持「一个包一条」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NpmPackage {
+    pub name: &'static str,
+    /// 是 ACP 适配器，而不是厂商 CLI。
+    pub acp: bool,
+}
+
+impl AgentEntry {
+    /// 这条目录在 npm 通道里要装的包，按 CLI、适配器的顺序给。
+    pub fn npm_packages(&self) -> Vec<NpmPackage> {
+        self.install
+            .packages()
+            .iter()
+            .map(|name| NpmPackage {
+                name,
+                acp: Some(*name) == self.acp_package,
+            })
+            .collect()
+    }
 }
 
 /// 全部登记在册的智能体。顺序即设置页的展示顺序（一级在前）。
@@ -138,7 +174,9 @@ static CATALOG: [AgentEntry; 10] = [
         },
         cli: &["claude"],
         cli_required: &[],
+        acp_package: Some("@agentclientprotocol/claude-agent-acp"),
         app_dirs: &["AnthropicClaude", "Claude"],
+        app_packages: &["Claude", "AnthropicPBC.Claude"],
         install: InstallMethod::Npm {
             packages: &[
                 "@anthropic-ai/claude-code",
@@ -157,7 +195,9 @@ static CATALOG: [AgentEntry; 10] = [
         },
         cli: &["codex"],
         cli_required: &[],
+        acp_package: Some("@agentclientprotocol/codex-acp"),
         app_dirs: &["Codex"],
+        app_packages: &["OpenAI.Codex"],
         install: InstallMethod::Npm {
             packages: &["@openai/codex", "@agentclientprotocol/codex-acp"],
         },
@@ -171,7 +211,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::Acp { preset: "dsh" },
         cli: &["dsh", "dsh-tui", "dst"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &["DeepSeek Harness"],
+        app_packages: &[],
         install: InstallMethod::Npm {
             packages: &["@deepseek-ai/dsh"],
         },
@@ -185,7 +227,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::CliOnly,
         cli: &["grok"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &[],
+        app_packages: &[],
         install: InstallMethod::Winget {
             id: "xAI.GrokBuild",
         },
@@ -199,7 +243,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::CliOnly,
         cli: &["workbuddy"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &["WorkBuddy"],
+        app_packages: &[],
         install: InstallMethod::Winget {
             id: "Tencent.WorkBuddy",
         },
@@ -213,7 +259,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::CliOnly,
         cli: &["kimi"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &["Kimi"],
+        app_packages: &[],
         install: InstallMethod::Npm {
             packages: &["@moonshot-ai/kimi-code"],
         },
@@ -227,7 +275,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::AppOnly,
         cli: &["qoder"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &["Qoder"],
+        app_packages: &[],
         install: InstallMethod::Winget {
             id: "Alibaba.Qoder",
         },
@@ -241,7 +291,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::AppOnly,
         cli: &["zcode"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &["ZCode"],
+        app_packages: &[],
         install: InstallMethod::Winget {
             id: "ZhipuAI.ZCode",
         },
@@ -255,7 +307,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::Acp { preset: "gemini" },
         cli: &["gemini"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &[],
+        app_packages: &[],
         install: InstallMethod::Npm {
             packages: &["@google/gemini-cli"],
         },
@@ -269,7 +323,9 @@ static CATALOG: [AgentEntry; 10] = [
         integration: Integration::Acp { preset: "opencode" },
         cli: &["opencode"],
         cli_required: &[],
+        acp_package: None,
         app_dirs: &[],
+        app_packages: &[],
         install: InstallMethod::Npm {
             packages: &["opencode-ai"],
         },

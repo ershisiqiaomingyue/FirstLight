@@ -14,6 +14,7 @@
 pub mod error;
 pub mod manager;
 pub mod map;
+pub mod npm;
 pub mod profile;
 pub mod store;
 pub mod transport;
@@ -22,8 +23,9 @@ pub mod usage;
 pub use error::{AcpError, AcpResult};
 pub use manager::{EngineManager, SessionView};
 pub use map::{map_session_update, MappedEvent, StopReasonKind};
+pub use npm::InstalledPackage;
 pub use profile::{
-    builtin_presets, detect_engines, launch_fallback, launch_via_npx, resolve_launch,
+    builtin_presets, detect_engines, launch_fallback, launch_via_npx, preset_by_id, resolve_launch,
     resolve_program, resolve_program_with, DetectedEngine, EnginePreset, EngineProfile, LaunchMode,
     NPX_PROGRAM,
 };

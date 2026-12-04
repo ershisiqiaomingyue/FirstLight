@@ -403,7 +403,11 @@ struct EngineDto {
     install_hint: String,
     supports_chat: bool,
     cli_path: Option<String>,
+    /// 对话实际启动的 ACP 程序；和厂商命令行不是一回事。
+    acp_path: Option<String>,
     app_path: Option<String>,
+    /// 命中的命令行就在桌面应用目录里：它是应用自带的运行时，不单独给「命令行」选项。
+    bundled_cli: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -492,7 +496,7 @@ fn engines(presences: &[AgentPresence]) -> Vec<EngineDto> {
             };
             let detail = match status {
                 "ready" => presence
-                    .and_then(|presence| presence.cli.as_ref())
+                    .and_then(|presence| presence.acp.as_ref().or(presence.cli.as_ref()))
                     .map(|path| path.display().to_string())
                     .unwrap_or_else(|| "已就绪".into()),
                 "missing" => match presence {
@@ -516,9 +520,13 @@ fn engines(presences: &[AgentPresence]) -> Vec<EngineDto> {
                 cli_path: presence
                     .and_then(|presence| presence.cli.as_ref())
                     .map(|path| path.display().to_string()),
+                acp_path: presence
+                    .and_then(|presence| presence.acp.as_ref())
+                    .map(|path| path.display().to_string()),
                 app_path: presence
                     .and_then(|presence| presence.app.as_ref())
                     .map(|path| path.display().to_string()),
+                bundled_cli: presence.is_some_and(|presence| presence.bundled),
             }
         })
         .collect()
@@ -1056,6 +1064,9 @@ async fn debug_handshake(
     ];
     match &presence {
         Some(presence) => {
+            if let Some(acp) = &presence.acp {
+                steps.push(format!("已找到对话程序：{}", acp.display()));
+            }
             if let Some(cli) = &presence.cli {
                 steps.push(format!("已找到 CLI：{}", cli.display()));
             }

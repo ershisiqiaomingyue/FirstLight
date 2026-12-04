@@ -67,10 +67,23 @@ export function installAgent(engineId: string, update = false): Promise<Snapshot
   return invoke<Snapshot>("install_agent", { engineId, update });
 }
 
+/** npm 通道里一个包的版本对：厂商命令行（cli）或对话适配器（acp）。 */
+export interface PackageVersions {
+  package: string;
+  role: "cli" | "acp";
+  local: string | null;
+  remote: string | null;
+  updateAvailable: boolean;
+}
+
 export interface AgentVersions {
   local: string | null;
   remote: string | null;
   updateAvailable: boolean;
+  /** 每个包各一条；桌面应用走 winget，没有分包。 */
+  packages: PackageVersions[];
+  /** 桌面应用自己报的版本；设成「应用」的那一行看的就是它。 */
+  appVersion: string | null;
 }
 
 export function readAgentVersions(engineId: string): Promise<AgentVersions> {

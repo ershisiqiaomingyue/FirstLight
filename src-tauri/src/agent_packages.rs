@@ -6,12 +6,35 @@ use tokio::process::Command;
 
 use crate::storage::StoragePaths;
 
+/// 一个 npm 包的版本对：本地装了什么、远端最新是多少。
+///
+/// 一个智能体最多两个包：厂商 CLI 和 ACP 适配器。两者的版本会各自往前走，
+/// 合在一起看就只能看到「有一个包旧了」。
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentVersions {
+pub struct PackageVersions {
+    package: &'static str,
+    /// `cli`（厂商命令行）或 `acp`（对话用的适配器）。
+    role: &'static str,
     local: Option<String>,
     remote: Option<String>,
     update_available: bool,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentVersions {
+    /// 主要那一个包的本地版本（CLI 优先，没有 CLI 才用适配器）。
+    local: Option<String>,
+    remote: Option<String>,
+    update_available: bool,
+    /// npm 通道里每个包各一条；winget 通道为空。
+    packages: Vec<PackageVersions>,
+    /// 桌面应用自己报的版本。
+    ///
+    /// 一行只有一个「使用方式」：选命令行看命令行的版本，选应用就看这个。
+    /// npm 通道的智能体可能同时装着桌面应用，这时它和上面的包版本是两回事。
+    app_version: Option<String>,
 }
 
 fn command(program: impl AsRef<std::ffi::OsStr>, paths: &StoragePaths) -> Command {
@@ -70,6 +93,23 @@ fn version_token(word: &str) -> Option<String> {
     version_parts(word).map(|_| word.to_string())
 }
 
+/// 桌面应用报的是文件版本，常常多带一段构建号（`4.0.0.10870`），而它自己界面上写的是
+/// `4.0.0`。界面上按三段显示，跟用户看到的名牌对得上。
+fn short_version(version: String) -> String {
+    let (core, rest) = match version.split_once('-') {
+        Some((core, rest)) => (core, Some(rest)),
+        None => (version.as_str(), None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() <= 3 {
+        return version;
+    }
+    match rest {
+        Some(rest) => format!("{}-{}", parts[..3].join("."), rest),
+        None => parts[..3].join("."),
+    }
+}
+
 fn version_parts(version: &str) -> Option<Vec<u64>> {
     let core = version.split(['-', '+']).next()?;
     let mut parts: Vec<u64> = core
@@ -119,10 +159,7 @@ async fn desktop_version(path: &Path, paths: &StoragePaths) -> Option<String> {
     if !cfg!(windows) {
         return None;
     }
-    let file = ["ZCode.exe", "WorkBuddy.exe", "Qoder.exe", "Qoder IDE.exe"]
-        .into_iter()
-        .map(|file| path.join(file))
-        .find(|file| file.is_file())?;
+    let file = app_executable(path)?;
     let mut command = command("powershell.exe", paths);
     command.env("FIRSTLIGHT_VERSION_FILE", file).args([
         "-NoProfile",
@@ -130,7 +167,43 @@ async fn desktop_version(path: &Path, paths: &StoragePaths) -> Option<String> {
         "-Command",
         "(Get-Item -LiteralPath $env:FIRSTLIGHT_VERSION_FILE).VersionInfo.ProductVersion",
     ]);
-    output(command, 6).await.ok().and_then(text_version)
+    output(command, 6).await.ok().and_then(text_version).map(short_version)
+}
+
+/// 应用目录里真正那个可执行文件。
+///
+/// 各家名字写法不同（`ZCode.exe`、`Qoder.exe`、`Code.exe`），写死名单会漏；先找和
+/// 目录同名的，再退回体积最大的那个。卸载、修复、崩溃上报、提权辅助这些也是 exe，
+/// 但它们报的版本不是用户在界面上看到的那个。
+fn app_executable(path: &Path) -> Option<std::path::PathBuf> {
+    const SKIP: [&str; 6] = ["unins", "uninstall", "repair", "elevate", "crash", "setup"];
+    let stem = path.file_name()?.to_string_lossy().to_lowercase();
+    let mut largest: Option<(u64, std::path::PathBuf)> = None;
+    for entry in std::fs::read_dir(path).ok()?.flatten() {
+        let file = entry.path();
+        if !file
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            continue;
+        }
+        let name = file
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        if SKIP.iter().any(|skip| name.contains(skip)) {
+            continue;
+        }
+        if name == stem || name.starts_with(&stem) {
+            return Some(file);
+        }
+        let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+        if largest.as_ref().map_or(true, |(best, _)| size > *best) {
+            largest = Some((size, file));
+        }
+    }
+    largest.map(|(_, file)| file)
 }
 
 async fn npm_latest(package: &str) -> Option<String> {
@@ -192,60 +265,147 @@ pub async fn versions(
     paths: &StoragePaths,
 ) -> AgentVersions {
     let cli = presence.and_then(|presence| presence.cli.as_deref());
+    let acp = presence.and_then(|presence| presence.acp.as_deref());
     let app = presence.and_then(|presence| presence.app.as_deref());
-    let (local, remote) = match channel(entry, presence) {
-        InstallMethod::Npm {
-            packages: [package, ..],
-        } => tokio::join!(
-            async {
-                match cli {
-                    Some(path) => cli_version(path, paths).await,
-                    None => None,
-                }
-            },
-            npm_latest(package)
-        ),
-        InstallMethod::Winget { id } if cfg!(windows) => {
-            let (local, available) = output(winget(paths, "list", id), 12)
-                .await
-                .ok()
-                .filter(|out| out.status.success())
-                .map(|out| winget_versions(&String::from_utf8_lossy(&out.stdout), id))
-                .unwrap_or_default();
-            tokio::join!(
-                async {
-                    match (local, app, cli) {
-                        (Some(local), _, _) => Some(local),
-                        (_, Some(path), _) => desktop_version(path, paths).await,
-                        (_, _, Some(path)) => cli_version(path, paths).await,
-                        _ => None,
-                    }
-                },
-                async {
-                    if available.is_some() {
-                        return available;
-                    }
-                    let out = output(winget(paths, "search", id), 12).await.ok()?;
-                    out.status
-                        .success()
-                        .then(|| winget_versions(&String::from_utf8_lossy(&out.stdout), id).0)
-                        .flatten()
-                }
-            )
-        }
-        _ => (None, None),
+    // 设为「应用」的那一行看的是应用自己报的版本；npm 通道也可能装着桌面应用，
+    // 这时它和包版本是两回事，要分开问。Store 装的在注册表里就带着版本，直接用，
+    // 省一次起进程。
+    let registered = presence.and_then(|presence| presence.app_version.as_deref());
+    let app_version = match (registered, app) {
+        (Some(version), _) => Some(short_version(version.to_string())),
+        (None, Some(path)) => desktop_version(path, paths).await,
+        (None, None) => None,
     };
-    let update_available = local
-        .as_deref()
-        .zip(remote.as_deref())
-        .is_some_and(|(local, remote)| has_update(local, remote));
-    AgentVersions {
-        local,
-        remote,
-        update_available,
+    match channel(entry, presence) {
+        InstallMethod::Npm { .. } => {
+            let packages = npm_versions(entry, cli, acp, paths).await;
+            // 更新列表只有一行：优先拿「真的有更新」的那个包，其次命令行，最后随便一个。
+            let primary = packages
+                .iter()
+                .find(|package| package.update_available && package.local.is_some() && package.remote.is_some())
+                .or_else(|| packages.iter().find(|package| package.role == "cli"))
+                .or_else(|| packages.first());
+            AgentVersions {
+                local: primary.and_then(|package| package.local.clone()),
+                remote: primary.and_then(|package| package.remote.clone()),
+                update_available: packages.iter().any(|package| package.update_available),
+                packages,
+                app_version,
+            }
+        }
+        InstallMethod::Winget { id } if cfg!(windows) => {
+            let (local, remote) = winget_pair(id, app_version.clone(), cli, paths).await;
+            let update_available = local
+                .as_deref()
+                .zip(remote.as_deref())
+                .is_some_and(|(local, remote)| has_update(local, remote));
+            AgentVersions {
+                // winget 通道装的就是桌面应用，它报的版本就是这个应用在本机的版本。
+                app_version: app_version.or_else(|| local.clone()),
+                local,
+                remote,
+                update_available,
+                packages: Vec::new(),
+            }
+        }
+        _ => AgentVersions {
+            app_version,
+            ..Default::default()
+        },
     }
 }
 
+/// 装过的桌面应用或命令行报的版本，和 winget 源上的最新版本。
+async fn winget_pair(
+    id: &str,
+    app_version: Option<String>,
+    cli: Option<&Path>,
+    paths: &StoragePaths,
+) -> (Option<String>, Option<String>) {
+    let (local, available) = output(winget(paths, "list", id), 12)
+        .await
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| winget_versions(&String::from_utf8_lossy(&out.stdout), id))
+        .unwrap_or_default();
+    tokio::join!(
+        async {
+            match (local, app_version, cli) {
+                (Some(local), _, _) => Some(local),
+                (_, Some(app_version), _) => Some(app_version),
+                (_, _, Some(path)) => cli_version(path, paths).await,
+                _ => None,
+            }
+        },
+        async {
+            if available.is_some() {
+                return available;
+            }
+            let out = output(winget(paths, "search", id), 12).await.ok()?;
+            out.status
+                .success()
+                .then(|| winget_versions(&String::from_utf8_lossy(&out.stdout), id).0)
+                .flatten()
+        }
+    )
+}
+
+/// npm 通道里每个包各算一次版本，远端查询并发跑。
+///
+/// 一个智能体可能有两个包（厂商 CLI + ACP 适配器），它们的版本各自往前走；
+/// 只问第一个包会把适配器一直显示成「没有更新」。
+async fn npm_versions(
+    entry: &AgentEntry,
+    cli: Option<&Path>,
+    acp: Option<&Path>,
+    paths: &StoragePaths,
+) -> Vec<PackageVersions> {
+    let rows = entry.npm_packages();
+    let remotes: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let name = row.name;
+            tokio::spawn(async move { npm_latest(name).await })
+        })
+        .collect();
+    let mut packages = Vec::with_capacity(rows.len());
+    for (row, remote) in rows.into_iter().zip(remotes) {
+        // CLI 用 `--version` 问（它自己知道报什么）；适配器是 ACP 服务端，`--version`
+        // 会等 stdio 上的握手，只能读包目录里的 `package.json`。
+        let local = if row.acp {
+            // 适配器自己就是 ACP 服务端，读它包目录里的 package.json。
+            npm_package_version(row.name, acp).or_else(|| npm_package_version(row.name, cli))
+        } else {
+            match cli {
+                Some(path) => cli_version(path, paths)
+                    .await
+                    .or_else(|| npm_package_version(row.name, cli)),
+                None => npm_package_version(row.name, cli),
+            }
+        };
+        let remote = remote.await.ok().flatten();
+        let update_available = local
+            .as_deref()
+            .zip(remote.as_deref())
+            .is_some_and(|(local, remote)| has_update(local, remote));
+        packages.push(PackageVersions {
+            package: row.name,
+            role: if row.acp { "acp" } else { "cli" },
+            local,
+            remote,
+            update_available,
+        });
+    }
+    packages
+}
+
+/// 读某个 npm 包自己的版本。
+///
+/// 不起进程：包目录里的 `package.json` 就是 npm 认定的版本，读文件既快又不用
+/// 猜命令怎么调用。全局没装的适配器通常只在 npx 缓存里，`acp_core::npm` 一起找了。
+fn npm_package_version(package: &str, program: Option<&Path>) -> Option<String> {
+    acp_core::npm::find(package, program).map(|installed| installed.version)
+}
 /// 安装通道内的串行锁：npm 写的是同一个全局 prefix，winget 的安装程序本身互斥，
 /// 同一条通道里同时跑两次会互相踩。
 static NPM_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -323,6 +483,7 @@ mod tests {
         AgentPresence {
             id: "probe",
             cli: cli.map(PathBuf::from),
+            acp: None,
             missing: Vec::new(),
             app: app.map(PathBuf::from),
         }
@@ -372,5 +533,38 @@ mod tests {
         ))));
         // 什么也没检测到时没有「更新」可谈，不挡安装流程。
         assert!(updating_cli_only(true, zcode, None));
+    }
+
+    #[test]
+    fn the_app_executable_skips_helpers() {
+        let dir = std::env::temp_dir().join(format!("firstlight-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("resources")).expect("建临时目录");
+        for file in ["Uninstall Qoder.exe", "resources\\elevate.exe", "Qoder.exe"] {
+            std::fs::write(dir.join(file), b"").expect("写临时文件");
+        }
+        let found = super::app_executable(&dir).expect("找到主程序");
+        assert_eq!(found.file_name().unwrap(), "Qoder.exe");
+
+        // 名字对不上时退回体积最大的那个，仍然不把卸载程序当成应用。
+        let other = dir.join("Other");
+        std::fs::create_dir_all(&other).expect("建子目录");
+        std::fs::write(other.join("Crash Reporter.exe"), b"1234567890").expect("写文件");
+        std::fs::write(other.join("Code.exe"), b"1").expect("写文件");
+        assert_eq!(
+            super::app_executable(&other).expect("找到主程序").file_name().unwrap(),
+            "Code.exe"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn app_version_shows_what_the_app_shows() {
+        // 文件版本多带一段构建号，应用自己的界面上只写三段。
+        assert_eq!(super::short_version("4.0.0.10870".into()), "4.0.0");
+        assert_eq!(super::short_version("0.6.1.0".into()), "0.6.1");
+        // 本来就是三段的原样保留，别把 2.1.335 截成 2.1.3。
+        assert_eq!(super::short_version("2.1.335".into()), "2.1.335");
+        assert_eq!(super::short_version("1.2.3-beta.4".into()), "1.2.3-beta.4");
     }
 }

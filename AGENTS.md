@@ -4,7 +4,7 @@
 - 修改前读取 [PLAN.md](PLAN.md) 的下一步及相关源码。每个文件改完后运行对应检查，将实际结果记入 PLAN.md。汇报时说明改动和验证。
 - 前端改动先读 [design.md](design.md)。通用组件和图标优先从 `rain-ui` 导入，组件组合和产品交互放在 FirstLight。
 - 页面代码放在 `src/pages/<页面名>/`。页面专属组件、样式、类型和调用接口就近放置。跨页面的菜单、导航和窗口框架放在 `src/shell/`，`src/App.tsx` 负责组装和页面切换。
-- 对照 Orca 对话侧栏时，源码在项目根目录的 `tmp/orca`。参考提交、入口文件和素材许可记在 [design.md](design.md)。
+- 对照 Orca 时，源码在本机 `D:\workspace\tmp\orca-main`（放在仓库外，避免 Vite 递归监听整棵树导致整页刷新）。参考提交、入口文件和素材许可记在 [design.md](design.md)。
 - Rain UI 缺少通用组件时，优先查 shadcn/ui 对应的组件与组合方式，评估补入 Rain UI。有 shadcn 技能时结合 Rain UI 自己的 `components.json` 使用，按当前实际依赖和接口落地。[官方技能](https://ui.shadcn.com/docs/skills)
 - 主题颜色优先使用 Rain UI 的语义 token。FirstLight 专属状态在 `src/styles/rain.css` 集中定义派生 token，组件通过变量或语义类消费。
 - 改交互样式时检查默认、hover、键盘焦点和禁用状态。涉及发送或停止时也检查正文、运行以及系统减少动态效果设置。
