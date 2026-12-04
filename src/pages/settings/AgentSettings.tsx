@@ -2,6 +2,8 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { AppIcon, Button, Select, Switch, Tooltip } from "rain-ui";
 import { toast } from "sonner";
+import { AnimatedCircularProgressBar } from "../../components/ui/animated-circular-progress-bar";
+import { phasePercent, type UpdatePhase } from "../../shell/updatePhases";
 import { useFullAccessConfirm } from "../conversation/FullAccessDialog";
 import { AgentIcon, optionChoices } from "../conversation/pickers";
 import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
@@ -38,6 +40,7 @@ function isInstalled(engine: Engine): boolean {
 export function AgentSettings({ active }: { active: boolean }) {
   const [engines, setEngines] = useState<Engine[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [phase, setPhase] = useState<UpdatePhase | null>(null);
   const [scanFailed, setScanFailed] = useState(false);
   const [versions, setVersions] = useState<Record<string, AgentVersions | null>>({});
   const [version, setVersion] = useState(0);
@@ -106,13 +109,18 @@ export function AgentSettings({ active }: { active: boolean }) {
   async function install(engine: Engine, update = false) {
     if (busy) return;
     setBusy(engine.id);
+    setPhase("preparing");
     try {
       setEngines((await installAgent(engine.id, update)).engines);
+      setPhase("verifying");
+      const latest = await readAgentVersions(engine.id).catch(() => null);
+      setVersions((current) => ({ ...current, [engine.id]: latest }));
       toast.success(`${engine.name} 已${update ? "更新" : "安装"}`);
     } catch (reason) {
       toast.error(`${engine.name} ${update ? "更新" : "安装"}失败`, { description: String(reason) });
     } finally {
       setBusy(null);
+      setPhase(null);
     }
   }
 
@@ -205,6 +213,7 @@ export function AgentSettings({ active }: { active: boolean }) {
                   engine={engine}
                   installed={isInstalled(engine)}
                   busy={busy === engine.id}
+                  phase={busy === engine.id ? phase : null}
                   disabled={busy !== null}
                   versions={versions[engine.id]}
                   expanded={expandedEngine === engine.id}
@@ -230,6 +239,7 @@ function EngineRow({
   engine,
   installed,
   busy,
+  phase,
   disabled,
   versions,
   onInstall,
@@ -245,6 +255,7 @@ function EngineRow({
   engine: Engine;
   installed: boolean;
   busy: boolean;
+  phase: UpdatePhase | null;
   disabled: boolean;
   versions?: AgentVersions | null;
   onInstall: () => void;
@@ -286,9 +297,9 @@ function EngineRow({
         <div className="relative z-10 flex shrink-0 items-center gap-2">
           {!installed || versions?.updateAvailable || busy ? (
             <Button variant="secondary" size="sm" className="settings-action" disabled={disabled} aria-busy={busy}
-              icon={busy ? <Spokes className="size-4" aria-hidden /> : undefined}
+              icon={busy ? <AnimatedCircularProgressBar className="size-4" showValue={false} value={phasePercent(phase)} gaugePrimaryColor="hsl(var(--primary))" gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)" /> : undefined}
               onClick={installed ? onUpdate : onInstall}>
-              {installed ? (busy ? "更新中" : "更新") : (busy ? "安装中" : "安装")}
+              {installed ? (busy ? (phase === "verifying" ? "验证中" : "更新中") : "更新") : (busy ? (phase === "verifying" ? "验证中" : "安装中") : "安装")}
             </Button>
           ) : null}
           {engine.supportsChat ? (

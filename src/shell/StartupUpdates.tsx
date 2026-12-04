@@ -1,14 +1,17 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppIcon, Button, Tooltip, UICard } from "rain-ui";
 import { toast } from "sonner";
+import { AnimatedCircularProgressBar } from "../components/ui/animated-circular-progress-bar";
 import { installAgent, loadSnapshot, readAgentVersions } from "../pages/conversation/api";
+import { AgentIcon } from "../pages/conversation/pickers";
+import { phasePercent, type UpdatePhase } from "./updatePhases";
 
 type VersionChange = { local: string; remote: string };
 type AgentUpdate = VersionChange & { id: string; name: string };
 type Updates = { app: VersionChange | null; agents: AgentUpdate[] };
 export type UpdatePreview = "list" | "progress" | null;
-type UpdateJob = { agent: AgentUpdate; phase: "preparing" | "paused" | "installing" | "verifying"; ready: boolean };
+type UpdateJob = { agent: AgentUpdate; phase: UpdatePhase; ready: boolean };
 
 const previewUpdates: Updates = {
   app: { local: "0.1.0", remote: "0.2.0" },
@@ -192,8 +195,7 @@ export function StartupUpdates({ preview, onDismissPreview }: {
         </div>
         <ul className="min-h-0 divide-y divide-border overflow-y-auto border-t border-border px-3">
           {count === 0 && <li className="py-3 text-sm text-muted-foreground">{updates ? "暂无可用更新" : "正在检查更新…"}</li>}
-          {updates?.app && <li className="flex items-center justify-between gap-2 py-2">
-            <UpdateVersion name="FirstLight" change={updates.app} />
+          {updates?.app && <UpdateRow name="FirstLight" change={updates.app} mark={<AppIcon name="sparkles" size={16} />}>
             <Button type="button" variant="secondary" size="sm" aria-label="更新 FirstLight" onClick={() => {
               if (preview) {
                 toast.info("预览：查看发行版");
@@ -203,35 +205,26 @@ export function StartupUpdates({ preview, onDismissPreview }: {
                 toast.error("无法打开 FirstLight 发行页", { description: String(reason) });
               });
             }}>更新</Button>
-          </li>}
+          </UpdateRow>}
           {updates?.agents.map((agent) => {
             const simulated = preview && demo?.id === agent.id ? demo : undefined;
             const real = !preview && job?.agent.id === agent.id ? job : undefined;
-            const paused = simulated?.paused || real?.phase === "paused";
+            const running = Boolean(simulated || real);
+            const paused = simulated ? simulated.paused : real?.phase === "paused";
             const canPause = Boolean(simulated || real?.phase === "preparing" || paused);
-            const complete = simulated?.progress === 100;
-            const step = simulated
-              ? complete ? "模拟更新完成" : paused ? "已暂停" : "模拟下载中"
-              : real?.phase === "paused" ? "已暂停"
-              : real?.phase === "preparing" ? "正在核对版本"
-              : real?.phase === "installing" ? "安装程序运行中"
-              : real?.phase === "verifying" ? "正在验证安装结果" : null;
+            const complete = simulated ? simulated.progress >= 100 : false;
+            const status = simulated
+              ? complete ? "更新完成" : paused ? "已暂停" : `下载中 ${simulated.progress}%`
+              : phaseLabel(real?.phase);
             const action = paused ? "继续" : "暂停";
-            return <li className="flex items-center justify-between gap-2 py-2" key={agent.id}>
-              <div className="min-w-0 flex-1">
-                <UpdateVersion name={agent.name} change={agent} />
-                {step && <div className="mt-1.5 grid gap-1">
-                  <div className="flex justify-between gap-2 text-xs text-muted-foreground">
-                    <span role="status">{step}</span>
-                    {simulated && <span aria-hidden="true">{simulated.progress}%</span>}
-                  </div>
-                  {paused && !simulated ? <div className="startup-update-paused" aria-hidden="true" /> : (
-                    <progress className="startup-update-progress" aria-label={`${agent.name} 更新进度`}
-                      max={100} value={simulated?.progress} />
-                  )}
-                </div>}
-              </div>
-              {step && !complete ? (
+            return <UpdateRow key={agent.id} name={agent.name} change={agent} mark={<AgentIcon id={agent.id} size={16} />}>
+              {running && !complete && <AnimatedCircularProgressBar
+                className="size-10 text-[11px] tabular-nums"
+                value={simulated ? simulated.progress : phasePercent(real?.phase)}
+                gaugePrimaryColor={paused ? "hsl(var(--muted-foreground))" : "hsl(var(--primary))"}
+                gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)"
+              />}
+              {running && !complete ? (
                 <Tooltip asChild content={canPause ? `${action}更新` : "安装程序接管后无法安全暂停"}>
                   <span className="inline-flex shrink-0" tabIndex={canPause ? undefined : 0}>
                     <Button type="button" variant={paused ? "secondary" : "destructive"} size="sm" disabled={!canPause}
@@ -247,7 +240,8 @@ export function StartupUpdates({ preview, onDismissPreview }: {
                   aria-label={`更新 ${agent.name}`}
                   onClick={() => void updateAgent(agent)}>更新</Button>
               )}
-            </li>;
+              {status && <span role="status" className="sr-only">{status}</span>}
+            </UpdateRow>;
           })}
         </ul>
       </UICard>
@@ -255,13 +249,36 @@ export function StartupUpdates({ preview, onDismissPreview }: {
   );
 }
 
-function UpdateVersion({ name, change }: { name: string; change: VersionChange }) {
+/**
+ * 更新面板一行：左侧品牌标 + 名称，第二行版本；右侧是进度环和动作按钮。
+ * 状态不再占一行文字 —— 读屏走 sr-only 的 role="status"，画面只留两行。
+ */
+function UpdateRow({ name, change, mark, children }: {
+  name: string;
+  change: VersionChange;
+  mark: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <div className="min-w-0">
-      <div className="break-words text-sm">{name}</div>
-      <div className="break-words text-xs text-muted-foreground">
-        本地 {change.local} <span aria-hidden="true">→</span> 远程 {change.remote}
+    <li className="flex items-center justify-between gap-3 py-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center">{mark}</span>
+        <div className="min-w-0">
+          <div className="truncate text-sm">{name}</div>
+          <div className="truncate text-xs tabular-nums text-muted-foreground">
+            本地 {change.local} <span aria-hidden="true">→</span> 远程 {change.remote}
+          </div>
+        </div>
       </div>
-    </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </li>
   );
+}
+
+function phaseLabel(phase?: UpdatePhase): string | null {
+  if (phase === "preparing") return "正在核对版本";
+  if (phase === "installing") return "安装程序运行中";
+  if (phase === "verifying") return "正在验证安装结果";
+  if (phase === "paused") return "已暂停";
+  return null;
 }

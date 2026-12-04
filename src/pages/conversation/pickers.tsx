@@ -35,9 +35,9 @@ function modelProvider(group: string | null, label: string, value: string): Prov
   return providerFromGroup([group, label, value].filter(Boolean).join(" "));
 }
 
-export function AgentIcon({ id }: { id: string }) {
+export function AgentIcon({ id, size = 15 }: { id: string; size?: number }) {
   const brand = brands[id] ?? brands[id.replace(/-(acp|code|cli)$/, "")];
-  return brand ? <ProviderLogo provider={brand} size={15} /> : <AppIcon name="bot" size={15} aria-hidden />;
+  return brand ? <ProviderLogo provider={brand} size={size} /> : <AppIcon name="bot" size={size} aria-hidden />;
 }
 
 const modeLabels: Record<string, string> = {

@@ -11,18 +11,6 @@
   display: none;
 }
 
-.startup-update-progress,
-.startup-update-paused {
-  display: block;
-  width: 100%;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 999px;
-  background-color: hsl(var(--secondary));
-}
-
-.startup-update-progress { accent-color: hsl(var(--primary)); }
-
 .desktop-menu {
   display: flex;
   flex: 0 0 42px;

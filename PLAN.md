@@ -646,3 +646,14 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - 收工前跑全套：`npm run build` 通过（tsc --noEmit + vite build）；`npm test` 19/19；`cargo test --manifest-path src-tauri/Cargo.toml --lib` 26/26；`cargo test --manifest-path crates/Cargo.toml` 34 + 6 + 9 全过；`git diff --check` 无空白错误。
 - 首次跑 crates 单测时 `resolve_launch_wraps_cmd_shim` 失败，报 `ProgramMissing`。查下来不是产品代码问题：它和 `resolve_launch_keeps_explicit_program_direct` 共用 `%TEMP%\acp-core-profile-<pid>`，并行跑时后者先 `remove_dir_all` 把前者刚写好的 `.cmd` 删掉了。两个用例改成 `-shim-` / `-direct-` 各自一个目录，连跑 3 次全过。
 - 本轮改动同一批提交，未单独打标签。
+
+## 更新进度环改造（2026-12-05）
+
+- 需求：右下角更新列表只保留两行文字（名称、版本），进度环与安装/暂停/继续按钮在右侧，并加厂商品牌图标；进度统一换成圆形进度条，删除横条进度和「模拟更新完成/模拟下载」这类多行文案。参考图为浅色轨道 + 一小段高饱和进度弧 + 居中大号数字。
+- `src/components/ui/animated-circular-progress-bar.tsx` 保留 layro CLI 落盘的一份，仅按项目适配：`cn` 用 Rain UI、v4 写法改 v3（`delay-[var(--delay)]`、`duration-[var(--transition-length)]`）、补 `showValue`。轨道色约定写进组件注释：传半透明语义色（`hsl(var(--muted-foreground) / 0.25)`）比实心 token 更接近参考图。
+- `src/shell/StartupUpdates.tsx` 行结构改为 `UpdateRow`：品牌标 + 名称 / 第二行「本地 x → 远程 y」；右侧 40px 环（`size-10`、`text-[11px]`、居中整数百分比）+ 暂停/继续或更新按钮；状态文案进 `sr-only` 的 `role="status"`。进度弧 `hsl(var(--primary))`，暂停态转 `hsl(var(--muted-foreground))`，完成后隐藏进度环只留更新按钮。删掉旧的 `UpdateVersion` 横排版本组件。
+- `src/shell/updatePhases.ts` 新增阶段百分比映射（preparing/paused 15、installing 65、verifying 92），右下角面板和设置页共用，不再各写一套。
+- `src/shell/desktop.css` 删除横条进度的 `.startup-update-progress`、`.startup-update-paused`；`src/lib/utils.ts` 删除，`cn` 统一从 `rain-ui` 取。
+- `src/pages/settings/AgentSettings.tsx` 安装/更新期间按钮内显示同一款环形进度条（`size-4`、不显示数字），轨道色与右下角面板一致，阶段文案在安装中/验证中之间切换。
+- `AGENTS.md`、`design.md` 写入规则：更新进度只用这个环形组件、阶段百分比只从 `updatePhases.ts` 取、更新行只排两行文字、进度环与按钮在右侧、状态走 `sr-only`。
+- 验证：`npm run build` 通过（tsc --noEmit + vite build）；`npm test` 19/19；`git diff --check` 无空白错误。CUA 开发版窗口 141478（pid 30288）在 Debug → 更新进度 预览下截图核对：运行态 66%（紫色弧从 12 点顺时针、浅灰轨道、居中 66、右侧暂停按钮）、暂停态 74%（弧转灰、按钮变继续）、完成态 100% 后进度环隐藏并回到更新按钮；暂停/继续按钮点击后无障碍树同步出现「继续更新 Codex」「暂停更新 Codex」。设置页的环形进度条要真实安装才会出现，本轮未触发安装，仅静态核对代码路径。系统减少动态效果只做了 `motion-reduce` 类核对，未改系统设置实测。真实更新仍不可实测：GitHub 发行版接口 404。
