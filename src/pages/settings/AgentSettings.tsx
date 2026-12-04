@@ -10,7 +10,7 @@ import { AgentIcon, optionChoices } from "../conversation/pickers";
 import { engineOptions as fetchEngineOptions, installAgent, readAgentVersions, refreshAgents, type AgentVersions } from "../conversation/api";
 import type { Engine, Option } from "../conversation/types";
 import { agentMode, setAgentMode, subscribeAgentModes } from "./agentMode";
-import { agentSurface, setAgentSurface, subscribeAgentSurfaces, surfaceChoices, type AgentSurface } from "./agentSurface";
+import { agentSurface, cliMissing, setAgentSurface, subscribeAgentSurfaces, surfaceChoices, type AgentSurface } from "./agentSurface";
 import { forgetChoice, rememberedChoices, rememberChoice } from "../conversation/enginePrefs";
 import { Spokes } from "./Spokes";
 
@@ -246,11 +246,19 @@ export function AgentSettings({ active }: { active: boolean }) {
 }
 
 /**
- * 版本行只认这一行选中的那种安装：选了应用就看应用报的版本，选了命令行才看包。
+ * 应用的最新版只有 WinGet 通道知道：npm 通道的远程版本属于命令行的包，
+ * 拿它判断「应用该升级了」会把命令行的一次升级说成应用的更新。
+ */
+function appRemoteFor(engine: Engine, versions: AgentVersions | null | undefined): string | null {
+  return engine.installKind === "winget" ? versions?.remote ?? null : null;
+}
+
+/**
+ * 版本行只认这一行选中的那种安装。
  *
- * 一个智能体可能同时装着桌面应用和命令行，两边各自往前走，混在一行里会让人以为
- * 「引擎 2.1.335 → 2.1.336」是应用的版本。命令行下面还可能有两个包：厂商的引擎负责
- * 干活，对话适配器把它接到 ACP 上，两个包各占一行，箭头也各按自己的版本判断。
+ * 走内置对话时看对话实际启动的那套包；走命令行时先确认命令行在不在——不在就写「未安装」，
+ * 右侧给安装按钮，别让人以为选了就能用。命令行下面可能有两个包：厂商的引擎负责干活，
+ * 对话适配器把它接到 ACP 上，两个包各占一行，箭头也各按自己的版本判断。
  */
 function versionLinesFor(
   engine: Engine,
@@ -261,13 +269,8 @@ function versionLinesFor(
   if (!installed) {
     return [engine.installKind === "winget" ? "通过 WinGet 安装" : "通过 npm 安装"];
   }
-  if (surface === "app") {
-    const local = versions?.appVersion ?? (versions === undefined ? "检测中…" : "版本未知");
-    // winget 通道的远程版本就是这个应用的最新版；npm 通道的远程版本属于命令行的包，不能拿来画箭头。
-    const remote = engine.installKind === "winget" ? versions?.remote : null;
-    return [versions?.updateAvailable && remote
-      ? `应用 · ${local} → ${remote}`
-      : `应用 · ${local}`];
+  if (surface === "cli" && !engine.cliPath) {
+    return ["命令行 · 未安装"];
   }
   const packages = versions?.packages ?? [];
   if (packages.length === 0) {
@@ -286,7 +289,6 @@ function versionLinesFor(
       : `${label} · ${local}`;
   });
 }
-
 function EngineRow({
   engine,
   installed,
@@ -322,11 +324,15 @@ function EngineRow({
 }) {
   const { request, dialog } = useFullAccessConfirm();
   const configurable = (agentOptions ?? []).filter((option) => optionLabels[option.kind] && option.choices.length > 0);
-  // 这一行认哪个安装：应用和命令行都在时才让人选，只有一种就不摆选择器。
+  // 这一行走哪条分支：能走内置对话就一定有，命令行看目录里有没有可装的。
   const surfaces = surfaceChoices(engine);
   const surface = agentSurface(engine);
+  // 选了命令行但本机还没装：右侧按钮变成「安装」，不是把这一项藏起来。
+  const cliMissingHere = cliMissing(engine) && surface === "cli";
   // 只有命令行能在应用内更新；桌面应用交给它自己的更新机制。
   const canUpdate = canUpdateInApp({ ...engine, surface });
+  // 应用落后了就在应用自己的界面里更新：知道远程版本时给一句提示，命令行照旧有更新按钮。
+  const appUpdate = installed && Boolean(versions?.updateAvailable) && appRemoteFor(engine, versions) !== null;
   // 卡片里只放版本：装了就一个包一行，没装写安装通道。
   const versionLines = versionLinesFor(engine, installed, versions, surface);
 
@@ -352,31 +358,32 @@ function EngineRow({
           </div>
         </div>
         <div className="relative z-10 flex shrink-0 items-center gap-2">
+          {appUpdate ? (
+            <Tooltip content={`FirstLight 不代为升级桌面应用。请在 ${engine.name} 自己的界面里更新。`}>
+              <span tabIndex={0} className="shrink-0 cursor-help text-xs text-muted-foreground">在应用内更新</span>
+            </Tooltip>
+          ) : null}
           {surfaces.length > 1 ? (
             <Select
               options={surfaces.map((value) => ({
                 value,
-                label: value === "app" ? "应用" : "命令行",
-                description: value === "app" ? "读应用自己报的版本" : "读命令行与对话适配器",
+                label: value === "chat" ? "对话" : "命令行",
+                description: value === "chat" ? "在 FirstLight 里直接聊" : "用它自己那套命令行起会话",
               }))}
               value={surface}
               onChange={(value) => setAgentSurface(engine.id, value as AgentSurface)}
               aria-label={`${engine.name} 使用方式`}
               size="sm"
-              className="settings-select w-20"
+              className="settings-select w-24"
               contentClassName="w-56"
             />
           ) : null}
-          {!installed || busy || (canUpdate && versions?.updateAvailable) ? (
+          {!installed || busy || cliMissingHere || (canUpdate && versions?.updateAvailable) ? (
             <Button variant="secondary" size="sm" className="settings-action" disabled={disabled} aria-busy={busy}
               icon={busy ? <AnimatedCircularProgressBar className="size-4" showValue={false} value={phasePercent(phase)} gaugePrimaryColor="hsl(var(--primary))" gaugeSecondaryColor="hsl(var(--muted-foreground) / 0.25)" /> : undefined}
-              onClick={installed ? onUpdate : onInstall}>
-              {installed ? (busy ? (phase === "verifying" ? "验证中" : "更新中") : "更新") : (busy ? (phase === "verifying" ? "验证中" : "安装中") : "安装")}
+              onClick={installed && !cliMissingHere ? onUpdate : onInstall}>
+              {installed && !cliMissingHere ? (busy ? (phase === "verifying" ? "验证中" : "更新中") : "更新") : (busy ? (phase === "verifying" ? "验证中" : "安装中") : "安装")}
             </Button>
-          ) : versions?.updateAvailable ? (
-            <Tooltip content={`FirstLight 不代为升级桌面应用。请在 ${engine.name} 自己的界面里更新。`}>
-              <span tabIndex={0} className="shrink-0 cursor-help text-xs text-muted-foreground">在应用内更新</span>
-            </Tooltip>
           ) : null}
           {engine.supportsChat ? (
             <Switch aria-label={`在对话中启用 ${engine.name}`} checked={agentMode(engine) === "chat"}

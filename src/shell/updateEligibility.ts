@@ -6,16 +6,16 @@
  * 这类条目只在界面上提示「在应用内更新」，交给应用自己处理。
  * npm 通道装的都是包，不受这条限制；首次安装也不受影响。
  *
- * 这一行设成「应用」时也一样交回去：用户明确说这一行认的是应用，就不要悄悄升命令行。
+ * 这一行选了命令行、命令行却还没装时，先安装，不谈更新。
  */
 export function canUpdateInApp(engine: {
   installKind: string;
   cliPath?: string | null;
   acpPath?: string | null;
   appPath?: string | null;
-  surface?: "app" | "cli";
+  surface?: "chat" | "cli";
 }): boolean {
-  if (engine.surface === "app") return false;
+  if (engine.surface === "cli" && !engine.cliPath) return false;
   if (engine.installKind === "npm") {
     // 只装了适配器、没有厂商命令行时，更新的就是适配器本身。
     return Boolean(engine.cliPath || engine.acpPath);

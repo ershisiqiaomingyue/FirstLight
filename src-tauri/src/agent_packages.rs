@@ -486,6 +486,8 @@ mod tests {
             acp: None,
             missing: Vec::new(),
             app: app.map(PathBuf::from),
+            app_version: None,
+            bundled: false,
         }
     }
 

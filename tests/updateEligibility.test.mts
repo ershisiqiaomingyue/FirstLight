@@ -30,13 +30,17 @@ test("winget 通道里命令行与桌面应用并存时也交回应用", () => {
   assert.equal(canUpdateInApp({ installKind: "winget", cliPath: "C:\\npm\\qoder.cmd", appPath: null }), true);
 });
 
-test("行里选了应用就不给应用内更新，哪怕命令行也用 npm 装着", () => {
+test("选了命令行但命令行还没装时，先安装，不谈更新", () => {
   assert.equal(
-    canUpdateInApp({ installKind: "npm", cliPath: "C:\\npm\\claude.cmd", acpPath: "C:\\npm\\claude-acp.cmd", appPath: "C:\\Programs\\Claude", surface: "app" }),
+    canUpdateInApp({ installKind: "npm", cliPath: null, acpPath: "C:\\npm\\codex-acp.cmd", appPath: "C:\\Programs\\Codex", surface: "cli" }),
     false,
   );
   assert.equal(
-    canUpdateInApp({ installKind: "npm", cliPath: "C:\\npm\\claude.cmd", acpPath: "C:\\npm\\claude-acp.cmd", appPath: "C:\\Programs\\Claude", surface: "cli" }),
+    canUpdateInApp({ installKind: "npm", cliPath: "C:\\npm\\codex.cmd", acpPath: "C:\\npm\\codex-acp.cmd", appPath: "C:\\Programs\\Codex", surface: "cli" }),
+    true,
+  );
+  assert.equal(
+    canUpdateInApp({ installKind: "npm", cliPath: null, acpPath: "C:\\npm\\codex-acp.cmd", appPath: "C:\\Programs\\Codex", surface: "chat" }),
     true,
   );
 });

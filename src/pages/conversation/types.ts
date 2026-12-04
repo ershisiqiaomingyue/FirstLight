@@ -14,6 +14,8 @@ export interface Engine {
   appPath: string | null;
   /** 命中的命令行就在桌面应用目录里：应用自带运行时，没有单独的命令行可选。 */
   bundledCli: boolean;
+  /** 目录里这家有单独的命令行可装：设置页据此给出「命令行」这一项。 */
+  cliInstallable: boolean;
 }
 
 /** Orca journal 的 tool-call 行。标题由后端按工具类别现算，命令和输出分开存。 */

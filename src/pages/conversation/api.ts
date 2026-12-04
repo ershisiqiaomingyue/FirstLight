@@ -26,6 +26,8 @@ export function submitTurn(input: {
   conversationId?: string;
   workspace?: string;
   engineId?: string;
+  /** 这一家选的启动分支：内置对话，还是它自己那套命令行。 */
+  surface?: "chat" | "cli";
   /** 新会话一连上就先套用的档位（选项 id → 取值），来自这个智能体上次的选择。 */
   optionPrefs?: Record<string, string>;
 }): Promise<Snapshot> {

@@ -702,3 +702,17 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - `src-tauri/src/agent_packages.rs`：`versions()` 先看 `presence.app_version`（注册表里就有，不必再起 PowerShell 读文件版本），没有才走原来的 `desktop_version`。
 - 验证：`cargo test -p agent-catalog` 12/12（含新增的 `msix_package_name_is_matched_as_a_whole_segment`、`cli_inside_the_app_is_bundled`）；`cargo check --manifest-path src-tauri/Cargo.toml` 通过（winreg 0.55 进 `crates/Cargo.lock`）；临时探针（跑完即删）实测 `claude app=…AnthropicPBC.Claude_18.19841.1.0… ver=18.19841.1.0`、`codex app=…OpenAI.Codex_26.1123.13983.0… ver=26.1123.13983.0`、`dsh app=…\DeepSeek Harness bundled=true`；`pnpm exec tsc --noEmit` 仍是 65 条存量 TS2322，改动文件无新增。
 - 未验证：界面上的实际效果还是没做成画面验收，窗口最小化、切前台要授权；这轮结论只有编译、单测和探针输出。
+## 使用方式接上真正的启动分支（2026-12-05）
+
+用户原话：「直接 copy orca 即可，改写为 rust」；对「命令行没装也别藏起来」回的是「要，接上真正的启动分支」。所以先把 Orca 那套「这次走哪个面」的模型整段搬过来，再让它真的决定起哪个程序。
+
+- 对照 Orca（`D:\workspace\tmp\orca-main`）只搬模型，不搬界面：`AgentLaunchRoute` 收敛成 `crates/agent-catalog/src/launch.rs` 的 `Surface { Chat, Cli }`；`resolveAgentLaunchRoute` 的那串 blocker 压成三种拒绝理由 `RouteRefusal { NoChat, NoCli, CliMissing }`，每种都带一句人话（「只有桌面应用，接不了对话」/「没有单独的命令行，只能走内置对话」/「命令行还没装，装上就能用它起会话」）。历史值 `app` 读成 `chat`，别让人上一次的选择把行弄坏。同文件里 `offers_cli`（有对话能力且自带 CLI 列表）、`cli_missing`、`route`，四条单测。
+- `crates/agent-catalog/src/lib.rs` 导出这组函数；`catalog` 只产出数据，不含任何进程或 Tauri 依赖。
+- 前端 `src/pages/settings/agentSurface.ts` 按同一套重写：`AgentSurface` 就是 `"chat" | "cli"`；`offersCli` 只认 `cliInstallable && !bundledCli`（应用自带的那套命令行装不了也升不了，不给这一项）；`cliMissing` = 给了这一项但本机没装；`surfaceChoices` 两种能力都有才摆选择器。`Engine.cliInstallable` 来自后端 `EngineDto.cli_installable`，源头是 `agent_catalog::offers_cli`。
+- `src/pages/settings/AgentSettings.tsx`：下拉两项写「对话」/「命令行」，说明分别是「在 FirstLight 里直接聊」和「用它自己那套命令行起会话」；选命令行却没装时版本行写「命令行 · 未安装」，右侧按钮退回「安装」而不是「更新」。「在应用内更新」不再看选择器——它只跟桌面应用版本有关，选哪个都该给。
+- `src/shell/updateEligibility.ts`：这一行选了命令行、命令行却还没装时不谈更新，先装。
+- 真启动分支（这轮的重点）：`SubmitInput.surface` → `submit_turn` 先按 `agent_catalog::route` 卡一道（不满足就直接给出理由，不落到通用「引擎未就绪」），再把 `Surface` 一路带到 `AgentBackend::open` / `resume`。`agent::launch_program` 决定程序名：选「对话」用预设写的那个名字，交给 `acp-core` 自己解析（本机有就用本机的，没有才 `npx -y` 免装运行）；选「命令行」只认 `preset.resolve_entry()` 出来的绝对路径，找不到就明确拒绝「本机还没装命令行，先装上再用它起会话」，绝不偷偷改成临时下载。`pin_launch` 比对生效档案里的 `program`，真变了才 `upsert_profile` + `shutdown_engine`，下一条消息用新程序重起；参数跟着预设重置，因为临时下载那份的 argv 只属于被换掉的那个程序。Debug 的握手自检显式用「对话」。
+- 顺手修了两处存量测试问题（`cargo test --lib` 之前根本编译不过，`cargo check` 不编 `#[cfg(test)]` 所以一直没暴露）：`agent_packages.rs` 的 `AgentPresence` 初始化少了 `app_version` / `bundled`。
+- 验证：`cargo test --lib` 32/32（新增 `the_chat_surface_leaves_the_preset_program_alone`、`the_cli_surface_only_accepts_a_program_that_is_already_installed`、`an_unknown_preset_has_no_launch_program_to_guess`）；`cargo test -p agent-catalog` 16/16；`cargo check`（src-tauri）通过；`pnpm test` 37/37（`tests/agentSurface.test.mts` 7 条覆盖两种面、命令行没装仍给「命令行」、应用自带命令行只给「对话」、历史 `app` 读成 `chat`）；`pnpm exec tsc --noEmit` 仍是 65 条存量 TS2322（Rain UI `ButtonProps` 类型漂移），改动文件无新增。
+- 未验证：没在真机上用「命令行」分支起过一次会话——本机 `codex` 的 ACP 适配器只在 npx 缓存里，`resolve_entry()` 找不到，按设计会被拒；`claude` 的适配器是否在本机也没单独确认，所以这条分支目前只有单测证据。界面上的按钮与标签这轮没重做画面验收（没有动用户窗口）。
+- 已知缺口（沿用）：`AgentPresence::ready()` 仍不看 `app`；`usage.rs` 只读 Claude 的 transcript；Windows 孙进程回收还是靠 `taskkill /T /F`；`StartupUpdates.tsx` 调 `canUpdateInApp` 时没传 `surface`（列表里的更新按钮只管 CLI 包，缺命令行时按 `cliPath` 已为空自然落空）。

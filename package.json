@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "dev:desktop": "tauri dev",
-    "test": "node --experimental-strip-types --test tests/effects.test.mts tests/enginePrefs.test.mts tests/fullAccess.test.mts tests/turnEdits.test.mts tests/filePreviewKind.test.mts tests/filePreviewRows.test.mts tests/updateQueue.test.mts tests/updateEligibility.test.mts"
+    "test": "node --experimental-strip-types --test tests/effects.test.mts tests/enginePrefs.test.mts tests/fullAccess.test.mts tests/turnEdits.test.mts tests/filePreviewKind.test.mts tests/filePreviewRows.test.mts tests/updateQueue.test.mts tests/updateEligibility.test.mts tests/agentSurface.test.mts"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

@@ -27,6 +27,34 @@ pub(crate) fn preset_id(engine_id: &str) -> AcpResult<&'static str> {
     })
 }
 
+/// 这次启动该跑哪个程序。
+///
+/// FirstLight 没有终端面板，所以「命令行」不是另一个界面，而是**另一份可执行文件**：
+/// 用它自己装在本机的那套起会话。`acp-core` 在本机找不到入口时会退回 `npx -y` 临时下一份
+/// 来跑 —— 那是内置对话的「免装运行」兜底，不该混进用户明确选的命令行分支。所以这里按
+/// 选择给出程序：内置对话用预设写的那个名字（解析交给 `acp-core`），命令行只认本机已经
+/// 装好的那份绝对路径，找不到就明确拒绝，不偷偷改成临时下载。
+pub(crate) fn launch_program(
+    engine_id: &str,
+    preset: &str,
+    surface: agent_catalog::Surface,
+) -> AcpResult<String> {
+    let Some(entry) = acp_core::preset_by_id(preset) else {
+        return Err(AcpError::ProfileNotFound(preset.to_string()));
+    };
+    match surface {
+        agent_catalog::Surface::Chat => Ok(entry.profile.program),
+        agent_catalog::Surface::Cli => {
+            let program = entry.resolve_entry().map_err(|_| {
+                AcpError::UnsupportedCapability(format!(
+                    "{}：本机还没装命令行，先装上再用它起会话",
+                    agent_catalog::find(engine_id).map_or(engine_id, |found| found.label)
+                ))
+            })?;
+            Ok(program.to_string_lossy().into_owned())
+        }
+    }
+}
 /// 把「用户上次的选择」按引擎自己声明的顺序排成待下发的 `(option id, 取值)`。
 ///
 /// 顺序不是随便排的：有的引擎换模式会把模型重置回默认档，先切模式再切模型才不会被
@@ -87,6 +115,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_chat_surface_leaves_the_preset_program_alone() {
+        // 内置对话交给 `acp-core` 自己解析：本机装了就用本机的，没有才 `npx -y` 免装运行。
+        assert_eq!(
+            super::launch_program("claude", "claude-acp", agent_catalog::Surface::Chat)
+                .expect("claude-acp 是内置预设"),
+            "claude-agent-acp"
+        );
+    }
+
+    #[test]
+    fn the_cli_surface_only_accepts_a_program_that_is_already_installed() {
+        // 命令行分支不许退回 `npx -y`：要么是本机真实存在的绝对路径，要么就说清没装。
+        match super::launch_program("claude", "claude-acp", agent_catalog::Surface::Cli) {
+            Ok(program) => assert!(
+                std::path::Path::new(&program).is_absolute(),
+                "命令行分支必须是本机已装的绝对路径，实际是 {program}"
+            ),
+            Err(acp_core::AcpError::UnsupportedCapability(message)) => assert!(
+                message.contains("命令行"),
+                "拒绝理由要说清是命令行没装：{message}"
+            ),
+            Err(other) => panic!("意外的失败：{other}"),
+        }
+    }
+
+    #[test]
+    fn an_unknown_preset_has_no_launch_program_to_guess() {
+        assert!(matches!(
+            super::launch_program("claude", "no-such-preset", agent_catalog::Surface::Chat),
+            Err(acp_core::AcpError::ProfileNotFound(_))
+        ));
+    }
     #[test]
     fn an_empty_pref_set_sends_nothing() {
         assert!(ordered_prefs(&options(), &HashMap::new()).is_empty());
@@ -213,7 +274,43 @@ impl AgentBackend {
         running != mode
     }
 
-    async fn connect_engine(&self, engine_id: &str, preset: &str) -> AcpResult<EngineInfo> {
+    /// 把档案钉到这次要用的那份程序上。程序真的变了先把旧进程收掉，下一条消息用新程序重起。
+    async fn pin_launch(
+        &self,
+        engine_id: &str,
+        preset: &str,
+        surface: agent_catalog::Surface,
+    ) -> AcpResult<()> {
+        let desired = launch_program(engine_id, preset, surface)?;
+        // 读生效档案而不是 `profile()`：后者会把厂商 CLI 的环境变量补进去，
+        // 这里只是比对程序，别把这些注入顺手写回档案。
+        let mut profile = self
+            .manager
+            .effective_profiles()
+            .await
+            .into_iter()
+            .find(|saved| saved.id == preset)
+            .ok_or_else(|| AcpError::ProfileNotFound(preset.to_string()))?;
+        if profile.program == desired {
+            return Ok(());
+        }
+        profile.program = desired;
+        // 参数跟着预设走：临时下载那份的 argv 只属于被换掉的那个程序。
+        if let Some(entry) = acp_core::preset_by_id(preset) {
+            profile.args = entry.profile.args;
+        }
+        self.manager.upsert_profile(profile).await?;
+        self.manager.shutdown_engine(preset).await;
+        Ok(())
+    }
+
+    async fn connect_engine(
+        &self,
+        engine_id: &str,
+        preset: &str,
+        surface: agent_catalog::Surface,
+    ) -> AcpResult<EngineInfo> {
+        self.pin_launch(engine_id, preset, surface).await?;
         let already = self.manager.connected_info(preset).await.is_some();
         let info = self.manager.connect(preset).await?;
         if engine_id == "dsh" && !already {
@@ -239,9 +336,10 @@ impl AgentBackend {
         conversation_key: &str,
         cwd: &Path,
         policy: PermissionPolicy,
+        surface: agent_catalog::Surface,
     ) -> AcpResult<Opened> {
         let preset = preset_id(engine_id)?;
-        let info = self.connect_engine(engine_id, preset).await?;
+        let info = self.connect_engine(engine_id, preset, surface).await?;
         let mut view = self
             .manager
             .new_session(preset, conversation_key, cwd.to_path_buf(), policy)
@@ -317,9 +415,10 @@ impl AgentBackend {
         conversation_key: &str,
         acp_session_id: &str,
         cwd: &Path,
+        surface: agent_catalog::Surface,
     ) -> AcpResult<Opened> {
         let preset = preset_id(engine_id)?;
-        let info = self.connect_engine(engine_id, preset).await?;
+        let info = self.connect_engine(engine_id, preset, surface).await?;
         let mut view = self
             .manager
             .resume_session(

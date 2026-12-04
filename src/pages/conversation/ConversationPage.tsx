@@ -35,6 +35,7 @@ import { RemoveWorkspaceItemDialog } from "./RemoveWorkspaceItemDialog";
 import { StatusPill } from "./StatusPill";
 import { TurnElapsed } from "./TurnElapsed";
 import { chatEngines, subscribeAgentModes } from "../settings/agentMode";
+import { surfaceFor } from "../settings/agentSurface";
 import type { Inquiry, Permission, PromptPreview, Session, Snapshot } from "./types";
 import "./conversation.css";
 
@@ -437,6 +438,8 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
         conversationId: session?.id,
         workspace: targetWorkspace ?? undefined,
         engineId: session ? undefined : targetEngine || undefined,
+        // 这一家选的是内置对话还是它自己的命令行；后端按这个定启动分支，跑不了会直说。
+        surface: surfaceFor(targetEngine),
         // DeepSeek 已有会话以本会话的选项为准。本机偏好用于新会话。
         optionPrefs: session?.engineId === "dsh"
           ? kept

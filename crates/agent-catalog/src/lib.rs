@@ -7,6 +7,7 @@
 //! 决定（接谁、优先谁、装在哪）。所以本 crate 只产出数据，不持有连接、不碰 Tauri。
 
 mod catalog;
+mod launch;
 mod options;
 mod presence;
 
@@ -16,4 +17,5 @@ pub use catalog::{
 pub use options::{
     controls_from_options, OptionChoice, OptionKind, SessionControls, SessionOption,
 };
+pub use launch::{cli_missing, offers_cli, route, RouteRefusal, Surface};
 pub use presence::{probe, probe_all, AgentPresence};

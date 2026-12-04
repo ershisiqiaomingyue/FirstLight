@@ -408,6 +408,8 @@ struct EngineDto {
     app_path: Option<String>,
     /// 命中的命令行就在桌面应用目录里：它是应用自带的运行时，不单独给「命令行」选项。
     bundled_cli: bool,
+    /// 目录里这家有单独的命令行可装：设置页据此给出「命令行」这一项。
+    cli_installable: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -527,6 +529,7 @@ fn engines(presences: &[AgentPresence]) -> Vec<EngineDto> {
                     .and_then(|presence| presence.app.as_ref())
                     .map(|path| path.display().to_string()),
                 bundled_cli: presence.is_some_and(|presence| presence.bundled),
+                cli_installable: agent_catalog::offers_cli(entry),
             }
         })
         .collect()
@@ -561,12 +564,22 @@ fn integration_label(integration: Integration) -> String {
 }
 
 /// 发消息前确认这条引擎现在真能跑，否则给出「为什么不能」。
-fn chat_engine(presences: &[AgentPresence], engine_id: &str) -> Result<(), String> {
+fn chat_engine(
+    presences: &[AgentPresence],
+    engine_id: &str,
+    surface: agent_catalog::Surface,
+) -> Result<(), String> {
     let entry = agent_catalog::find(engine_id).ok_or_else(|| "未知引擎".to_string())?;
     if !entry.integration.supports_chat() {
         return Err(format!("{}：{}，还接不了对话", entry.label, entry.notes));
     }
     let presence = presences.iter().find(|presence| presence.id == engine_id);
+    // 分支先判：选了命令行但本机没装，要说的是「装上命令行」，不是「未安装整个智能体」。
+    if let Some(presence) = presence {
+        if let Err(refusal) = agent_catalog::route(entry, presence, surface) {
+            return Err(refusal.message(entry.label));
+        }
+    }
     match presence {
         Some(presence) if presence.ready() => Ok(()),
         Some(presence) if !presence.missing.is_empty() => Err(format!(
@@ -1092,7 +1105,13 @@ async fn debug_handshake(
     let key = format!("debug-{}", now_ms());
     let cwd = paths.probe_workspace();
     match backend
-        .open(&engine_id, &key, &cwd, PermissionPolicy::DenyAll)
+        .open(
+            &engine_id,
+            &key,
+            &cwd,
+            PermissionPolicy::DenyAll,
+            agent_catalog::Surface::Chat,
+        )
         .await
     {
         Ok(opened) => {
@@ -1267,6 +1286,8 @@ struct SubmitInput {
     conversation_id: Option<String>,
     workspace: Option<String>,
     engine_id: Option<String>,
+    /// 用户给他选的启动方式（`chat` | `cli`）。缺省按内置对话，老前端不发也能跑。
+    surface: Option<String>,
     /// 新会话一连上就先套用的档位（选项 id → 取值）。
     ///
     /// 引擎默认档不一定可用（本机 claude 默认 `balanced[1m]` 在代理侧不存在），
@@ -1286,6 +1307,11 @@ async fn submit_turn(
     if text.is_empty() {
         return Err("输入为空".into());
     }
+    let surface = input
+        .surface
+        .as_deref()
+        .and_then(agent_catalog::Surface::parse)
+        .unwrap_or(agent_catalog::Surface::Chat);
     if let Some(mode) = input
         .option_prefs
         .as_ref()
@@ -1316,14 +1342,14 @@ async fn submit_turn(
                 let workspace =
                     resolve_workspace(&paths, input.workspace.as_deref().unwrap_or(""))?;
                 let engine_id = input.engine_id.clone().unwrap_or_default();
-                chat_engine(&presences, &engine_id)?;
+                chat_engine(&presences, &engine_id, surface)?;
                 let id = format!("c{}-{}", now_ms(), input.request_id);
                 Session::new(id, workspace.display().to_string(), engine_id)
             }
         };
         let turn_id = format!("t{}-{}", now_ms(), model.requests.len() + 1);
         let (conversation_id, engine_id, workspace, resume_id) = {
-            chat_engine(&presences, &session.engine_id)?;
+            chat_engine(&presences, &session.engine_id, surface)?;
             if session.title == "新会话" {
                 session.title = title_from(&text);
             }
@@ -1389,7 +1415,9 @@ async fn submit_turn(
     let opened = match tokio::time::timeout(ENGINE_START, async {
         match resume_id.as_deref() {
             Some(id) => {
-                let result = backend.resume(&engine_id, &conversation_id, id, &cwd).await;
+                let result = backend
+                    .resume(&engine_id, &conversation_id, id, &cwd, surface)
+                    .await;
                 if engine_id == "dsh"
                     && matches!(&result,
                         Err(acp_core::AcpError::Rpc { method, message })
@@ -1398,7 +1426,13 @@ async fn submit_turn(
                 {
                     // DSH resolves its recorded model during resume, before it accepts set_config_option.
                     let opened = backend
-                        .open(&engine_id, &conversation_id, &cwd, PermissionPolicy::Ask)
+                        .open(
+                            &engine_id,
+                            &conversation_id,
+                            &cwd,
+                            PermissionPolicy::Ask,
+                            surface,
+                        )
                         .await?;
                     replaced_dsh_session = true;
                     Ok(opened)
@@ -1408,7 +1442,13 @@ async fn submit_turn(
             }
             None => {
                 backend
-                    .open(&engine_id, &conversation_id, &cwd, PermissionPolicy::Ask)
+                    .open(
+                        &engine_id,
+                        &conversation_id,
+                        &cwd,
+                        PermissionPolicy::Ask,
+                        surface,
+                    )
                     .await
             }
         }
