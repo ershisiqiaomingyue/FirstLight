@@ -9,8 +9,8 @@
 use serde_json::{json, Value};
 
 use agent_client_protocol::v1::schema::{
-    AvailableCommandsUpdate, ContentBlock, PlanEntryStatus, SessionUpdate, StopReason,
-    ToolCallContent, ToolCallStatus,
+    AvailableCommandInput, AvailableCommandsUpdate, ContentBlock, PlanEntryStatus, SessionUpdate,
+    StopReason, ToolCallContent, ToolCallStatus,
 };
 
 /// ACP 会话事件映射产物:进事件管线的 JSON,或需要旁路到 UI 的
@@ -156,17 +156,22 @@ pub fn map_session_update(session_id: &str, update: &SessionUpdate) -> Vec<Mappe
 
 /// 引擎声明的斜杠指令 → 前端菜单用的最小结构。
 ///
-/// 只带 `name` / `description`:ACP v1 里 `input` 目前只有一种「需要一段自由
-/// 文本」的形态,前端补个空格就够,不值得为它加一层。
+/// 除了 `name` / `description`,还带上 `needsInput` 与 `inputHint`:引擎会给出
+/// 「这条指令后面要跟什么」的提示文本,菜单里原样展示比让用户猜要好。
 fn map_available_commands(update: &AvailableCommandsUpdate) -> Vec<Value> {
     update
         .available_commands
         .iter()
         .map(|command| {
+            let hint = match &command.input {
+                Some(AvailableCommandInput::Unstructured(input)) => Some(input.hint.clone()),
+                _ => None,
+            };
             json!({
                 "name": command.name,
                 "description": command.description,
                 "needsInput": command.input.is_some(),
+                "inputHint": hint,
             })
         })
         .collect()
@@ -404,8 +409,18 @@ mod tests {
         assert_eq!(
             events,
             vec![MappedEvent::Commands(vec![
-                json!({ "name": "compact", "description": "压缩上下文", "needsInput": false }),
-                json!({ "name": "init", "description": "初始化项目", "needsInput": true }),
+                json!({
+                    "name": "compact",
+                    "description": "压缩上下文",
+                    "needsInput": false,
+                    "inputHint": null,
+                }),
+                json!({
+                    "name": "init",
+                    "description": "初始化项目",
+                    "needsInput": true,
+                    "inputHint": "想初始化的目录",
+                }),
             ])]
         );
     }

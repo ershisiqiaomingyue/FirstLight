@@ -15,12 +15,13 @@ mod dsh_observer;
 mod file_preview;
 mod journal;
 mod network_settings;
+mod ssh_settings;
 mod session_store;
 mod storage;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acp_core::{AcpSessionEvent, PermissionPolicy, StopReasonKind};
@@ -40,6 +41,9 @@ use tokio::sync::broadcast;
 const PUMP_IDLE: Duration = Duration::from_secs(1800);
 const FIRST_PROGRESS: Duration = Duration::from_secs(90);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
+/// 等引擎把 `/` 指令清单推过来的上限。适配器是在 `session/new` 响应之后才推的，
+/// 通常几十毫秒就到；等不到就当「引擎没申报指令」，不长时间卡住输入区。
+const COMMAND_WAIT: Duration = Duration::from_secs(3);
 const SESSION_SETUP: Duration = Duration::from_secs(60);
 const ENGINE_START: Duration = Duration::from_secs(210);
 
@@ -117,6 +121,23 @@ struct Session {
     context_usage: Option<ContextUsage>,
     /// 这条会话能调的模型 / 思考强度 / 模式（来自 ACP `configOptions`）。
     options: Vec<OptionDto>,
+    /// 引擎申报的 `/` 指令清单（来自 ACP `available_commands_update`）。
+    ///
+    /// `None` = 还没问到、或这个引擎压根不申报；`Some(vec![])` = 申报了但当前没有
+    /// 可用指令。两种「没有」在界面上是不同的话术，不能合并成空数组。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commands: Option<Vec<Value>>,
+    /// 正在读指令清单（新对话预热、切回一个还没有活会话的对话）。
+    #[serde(skip)]
+    commands_loading: bool,
+    /// 上一次读清单失败的原因（没装适配器、连不上、超时）。
+    #[serde(skip)]
+    commands_error: Option<String>,
+    #[serde(skip)]
+    commands_revision: u64,
+    /// 指令读取和消息发送共用的会话连接锁。
+    #[serde(skip)]
+    connection_gate: Arc<tokio::sync::Mutex<()>>,
     #[serde(default)]
     acp_session_id: Option<String>,
     /// DeepSeek 的权限不在 ACP 回包里。官方进程只在启动时读 `DSH_PERMISSION_MODE`。
@@ -160,6 +181,11 @@ impl Session {
             notice: None,
             context_usage: None,
             options: Vec::new(),
+            commands: None,
+            commands_loading: false,
+            commands_error: None,
+            commands_revision: 0,
+            connection_gate: Default::default(),
             acp_session_id: None,
             dsh_permission: None,
             connected: false,
@@ -371,6 +397,9 @@ impl Model {
                         }))
                         .collect(),
                     options: self.session_options(session),
+                    commands: session.commands.clone(),
+                    commands_loading: session.commands_loading,
+                    commands_error: session.commands_error.clone(),
                 })
                 .collect(),
         }
@@ -502,6 +531,10 @@ struct SessionDto {
     dsh_session_id: Option<String>,
     background_tool_message_ids: Vec<String>,
     options: Vec<OptionDto>,
+    /// 引擎申报的 `/` 指令清单。`null` = 引擎没申报（或还没问到），`[]` = 申报了但为空。
+    commands: Option<Vec<Value>>,
+    commands_loading: bool,
+    commands_error: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy)]
@@ -1311,6 +1344,240 @@ async fn engine_options(
         .clone())
 }
 
+/// `/` 菜单要的指令清单结果。
+///
+/// 「引擎没申报」和「等到点了引擎也没回话」是两件事：前者能说「这个智能体没有 `/` 指令」，
+/// 后者只能说「还没回话」。合并成 `null` 就是把没回话当成没指令，界面会替引擎下错结论。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandRead {
+    /// `Some([..])` = 引擎申报了（空数组是「申报了但此刻没有可用指令」）。
+    commands: Option<Vec<Value>>,
+    /// 等到点了还没开口：这一轮的 `commands: None` 不代表引擎没有指令。
+    timed_out: bool,
+}
+
+impl CommandRead {
+    fn declared(commands: Vec<Value>) -> Self {
+        Self {
+            commands: Some(commands),
+            timed_out: false,
+        }
+    }
+
+    fn silent() -> Self {
+        Self {
+            commands: None,
+            timed_out: true,
+        }
+    }
+}
+
+fn finish_command_read(session: &mut Session, revision: u64, outcome: &Result<CommandRead, String>) {
+    session.commands_loading = false;
+    if revision != session.commands_revision {
+        return;
+    }
+    match outcome {
+        Ok(read) => {
+            if let Some(commands) = &read.commands {
+                session.commands = Some(commands.clone());
+            }
+            session.commands_error = None;
+        }
+        Err(error) => session.commands_error = Some(error.clone()),
+    }
+}
+
+/// 给这条对话接上它自己的 ACP 会话：有原生 id 就恢复，没有就新建。
+///
+/// 重启后打开的历史对话走「恢复」这条：它自己那条会话里才有引擎当年申报的清单，
+/// 拿别的会话的清单顶替，界面上就会挂着一条不属于这条对话的指令。
+async fn attach(
+    backend: &AgentBackend,
+    engine_id: &str,
+    conversation_key: &str,
+    acp_session_id: Option<&str>,
+    cwd: &std::path::Path,
+) -> Result<Opened, String> {
+    let opened = match acp_session_id {
+        Some(acp_session_id) => {
+            backend
+                .resume(
+                    engine_id,
+                    conversation_key,
+                    acp_session_id,
+                    cwd,
+                    agent_catalog::Surface::Chat,
+                )
+                .await
+        }
+        None => {
+            backend
+                .open(
+                    engine_id,
+                    conversation_key,
+                    cwd,
+                    PermissionPolicy::Ask,
+                    agent_catalog::Surface::Chat,
+                )
+                .await
+        }
+    };
+    opened.map_err(|error| format!("无法连接引擎：{}", format_acp_error(&error)))
+}
+
+/// 读清单。三条路，按「这条对话有没有自己的 ACP 会话」分：
+///
+/// - 会话活着：直接读它自己那份（先看缓存，再等一次晚到的推送）。
+/// - 重启后打开的历史对话：把它自己那条会话恢复回来再读。恢复不了就明确报错，
+///   不借别的会话的清单顶替 —— 那会让界面挂着不属于这条对话的指令。
+/// - 新建对话：预热一条候选会话，清单从这条会话读。第一条消息会把它认领过去接着用，
+///   所以预热不是白做，引擎那边也不会多出一条空会话。
+///
+/// 等不到推送时返回 `timed_out`，绝不退回去读某个缓存清单。
+async fn read_commands(
+    app: &AppHandle,
+    store: &Store,
+    backend: &AgentBackend,
+    paths: &StoragePaths,
+    engine_id: &str,
+    workspace: &str,
+    conversation_id: Option<&str>,
+    live: bool,
+    force: bool,
+) -> Result<CommandRead, String> {
+    let cwd = resolve_workspace(paths, workspace)?;
+    let saved_id = match (conversation_id, live) {
+        (Some(id), false) => store
+            .model
+            .lock()
+            .expect("model")
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+            .and_then(|session| session.acp_session_id.clone()),
+        _ => None,
+    };
+    let key = match (conversation_id, live) {
+        (Some(id), true) => id.to_string(),
+        (Some(id), false) => {
+            let opened = tokio::time::timeout(
+                ENGINE_START,
+                attach(backend, engine_id, id, saved_id.as_deref(), &cwd),
+            )
+            .await
+            .map_err(|_| "恢复引擎会话超时，请重试。".to_string())??;
+            attach_opened(app, id, engine_id, opened)?;
+            id.to_string()
+        }
+        (None, _) => {
+            // 这条对话还没有记录，事件流没人接；清单读的是会话缓存，直接放掉。
+            drop(
+                backend
+                    .warm(engine_id, &cwd, agent_catalog::Surface::Chat)
+                    .await
+                    .map_err(|error| format!("无法连接引擎：{}", format_acp_error(&error)))?,
+            );
+            AgentBackend::warm_key(engine_id, &cwd)
+        }
+    };
+    if !force {
+        if let Some(commands) = backend
+            .declared_commands(engine_id, &key)
+            .await
+            .map_err(|error| format_acp_error(&error))?
+        {
+            return Ok(CommandRead::declared(commands));
+        }
+    }
+    match backend.wait_for_commands(engine_id, &key, COMMAND_WAIT).await {
+        Ok(Some(commands)) => Ok(CommandRead::declared(commands)),
+        Ok(None) => Ok(CommandRead::silent()),
+        Err(error) => Err(format_acp_error(&error)),
+    }
+}
+
+/// 输入区 `/` 菜单要的指令清单。
+///
+/// 清单只认这条对话自己的会话和它自己那份快照：新对话预热一条候选会话，重启打开的
+/// 历史对话恢复它自己那条会话。同一智能体同一目录下别的会话的清单也不借来顶替。
+#[tauri::command]
+async fn session_commands(
+    app: AppHandle,
+    store: State<'_, Store>,
+    backend: State<'_, AgentBackend>,
+    paths: State<'_, StoragePaths>,
+    engine_id: String,
+    workspace: Option<String>,
+    conversation_id: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<CommandRead, String> {
+    let force = force_refresh.unwrap_or(false);
+    // 这条对话自己的智能体与目录优先：菜单读的是它自己的会话。
+    let gate = conversation_id
+        .as_deref()
+        .map(|id| connection_gate(&store, id))
+        .transpose()?;
+    let _connection = match &gate {
+        Some(gate) => Some(gate.lock().await),
+        None => None,
+    };
+    let (engine_id, workspace, live, revision) = {
+        let mut model = store.model.lock().expect("model");
+        match conversation_id
+            .as_deref()
+            .and_then(|id| model.sessions.iter_mut().find(|session| session.id == id))
+        {
+            Some(session) => {
+                session.commands_loading = true;
+                session.commands_error = None;
+                (
+                    session.engine_id.clone(),
+                    session.workspace.clone(),
+                    session.connected,
+                    session.commands_revision,
+                )
+            }
+            None if conversation_id.is_none() => (engine_id, workspace.unwrap_or_default(), false, 0),
+            None => return Err("对话不存在".into()),
+        }
+    };
+    if conversation_id.is_some() {
+        // 先把「读取中」发出去，菜单不会停在上一轮的空态上。
+        let _ = app.emit("conversation://snapshot", store.snapshot());
+    }
+    let outcome = read_commands(
+        &app,
+        store.inner(),
+        backend.inner(),
+        paths.inner(),
+        &engine_id,
+        &workspace,
+        conversation_id.as_deref(),
+        live,
+        force,
+    )
+    .await;
+    if let Some(id) = &conversation_id {
+        let presences = store.presences.lock().expect("presences").clone();
+        let mut model = store.model.lock().expect("model");
+        if let Some(session) = model.sessions.iter_mut().find(|session| session.id == *id) {
+            finish_command_read(session, revision, &outcome);
+            store.checkpoint(session, true);
+        }
+        let snapshot = model.snapshot(&presences);
+        drop(model);
+        let _ = app.emit("conversation://snapshot", snapshot);
+    }
+    outcome
+}
+
+fn connection_gate(store: &Store, conversation_id: &str) -> Result<Arc<tokio::sync::Mutex<()>>, String> {
+    let mut model = store.model.lock().expect("model");
+    Ok(session_mut(&mut model, conversation_id)?.connection_gate.clone())
+}
+
 /// 为已有对话重新读取当前 ACP 会话选项，修复历史会话中缺失或过期的模型目录。
 /// 探测在独立 ACP 进程中进行，不打断当前会话；只有拿到有效模型候选后才写回。
 #[tauri::command]
@@ -1417,6 +1684,15 @@ async fn submit_turn(
     if text.is_empty() {
         return Err("输入为空".into());
     }
+    let gate = input
+        .conversation_id
+        .as_deref()
+        .map(|id| connection_gate(&store, id))
+        .transpose()?;
+    let _connection = match &gate {
+        Some(gate) => Some(gate.lock().await),
+        None => None,
+    };
     let surface = input
         .surface
         .as_deref()
@@ -1432,7 +1708,7 @@ async fn submit_turn(
         stage_dsh_permission_for_send(&store, &backend, &mode).await?;
     }
     let presences = store.presences.lock().expect("presences").clone();
-    let (conversation_id, engine_id, workspace, turn_id, resume_id) = {
+    let (conversation_id, engine_id, workspace, turn_id, resume_id, _new_connection) = {
         let mut model = store.model.lock().expect("model");
         if model.sessions.iter().any(|session| {
             session.messages.iter().any(|message| {
@@ -1523,14 +1799,21 @@ async fn submit_turn(
             )
         };
         // 确认用户消息已保存，再向引擎发送。
-        if let Some(existing) = &input.conversation_id {
+        let new_connection = if let Some(existing) = &input.conversation_id {
             store.persist(&mut session)?;
             *session_mut(&mut model, existing)? = session;
+            None
         } else {
+            let guard = session
+                .connection_gate
+                .clone()
+                .try_lock_owned()
+                .expect("a new conversation has no other connection owner");
             store.journal.lock().expect("journal").insert(&session)?;
             session.last_checkpoint = Some(Instant::now());
             model.sessions.insert(0, session);
-        }
+            Some(guard)
+        };
         model.requests.insert(
             input.request_id.clone(),
             (conversation_id.clone(), turn_id.clone()),
@@ -1538,7 +1821,7 @@ async fn submit_turn(
         let snapshot = model.snapshot(&presences);
         drop(model);
         let _ = app.emit("conversation://snapshot", snapshot);
-        (conversation_id, engine_id, workspace, turn_id, resume_id)
+        (conversation_id, engine_id, workspace, turn_id, resume_id, new_connection)
     };
 
     // 会话里的工作区是上一轮存下的字符串，这一轮发之前重新确认一次：目录可能在这期间
@@ -1547,18 +1830,30 @@ async fn submit_turn(
         Ok(path) => path,
         Err(error) => return Err(fail_turn(&app, &conversation_id, error)),
     };
-    let mut replaced_dsh_session = false;
+    // 恢复不成、只能开新会话时给用户一句交代：先前消息还在，但引擎侧上下文是从本轮开始的。
+    let mut context_reset: Option<&str> = None;
+    // `/` 菜单读清单时已经按「智能体 + 目录」预热过一条会话，这条对话的第一条消息要接着
+    // 用它：再新建一条等于预热白做，引擎那边还会多出一条空会话。
+    let adopted = match resume_id.as_deref() {
+        Some(_) => None,
+        None => backend.adopt(&engine_id, &cwd, &conversation_id).await,
+    };
+    let resume_id = resume_id.or(adopted);
     let opened = match tokio::time::timeout(ENGINE_START, async {
         match resume_id.as_deref() {
             Some(id) => {
                 let result = backend
                     .resume(&engine_id, &conversation_id, id, &cwd, surface)
                     .await;
-                if engine_id == "dsh"
-                    && matches!(&result,
-                        Err(acp_core::AcpError::Rpc { method, message })
-                        if method == "session/resume" && message.contains("has no configured model")
-                    )
+                // 发送时允许显式开启新上下文，并在下方向用户说明。
+                let unsupported =
+                    matches!(&result, Err(acp_core::AcpError::UnsupportedCapability(_)));
+                if unsupported
+                    || (engine_id == "dsh"
+                        && matches!(&result,
+                            Err(acp_core::AcpError::Rpc { method, message })
+                            if method == "session/resume" && message.contains("has no configured model")
+                        ))
                 {
                     // DSH resolves its recorded model during resume, before it accepts set_config_option.
                     let opened = backend
@@ -1570,7 +1865,11 @@ async fn submit_turn(
                             surface,
                         )
                         .await?;
-                    replaced_dsh_session = true;
+                    context_reset = Some(if unsupported {
+                        "这个智能体不支持恢复会话，已用一条新会话继续。先前消息仍可查看，模型上下文从本轮开始。"
+                    } else {
+                        "当前配置中找不到旧会话使用的模型，已用当前模型继续。先前消息仍可查看，模型上下文从本轮开始。"
+                    });
                     Ok(opened)
                 } else {
                     result
@@ -1680,10 +1979,20 @@ async fn submit_turn(
     if let Some(options) = latest {
         set_session_options(&app, &conversation_id, &engine_id, &options);
     }
-    if replaced_dsh_session {
+    // 复用同一个 ACP 会话时引擎不会再推一遍指令清单，缓存里那份得补进快照；
+    // 头一次建会话时缓存还是空的，交给下面事件流里的推送。
+    if let Ok(Some(commands)) = backend.declared_commands(&engine_id, &conversation_id).await {
         let mut model = store.model.lock().expect("model");
         if let Ok(session) = session_mut(&mut model, &conversation_id) {
-            session.push_message("system", "当前配置中找不到旧会话使用的模型，已用当前模型继续。先前消息仍可查看，模型上下文从本轮开始。");
+            session.commands = Some(commands);
+            session.commands_loading = false;
+            session.commands_error = None;
+        }
+    }
+    if let Some(note) = context_reset {
+        let mut model = store.model.lock().expect("model");
+        if let Ok(session) = session_mut(&mut model, &conversation_id) {
+            session.push_message("system", note);
             session.context_usage = None;
             store.checkpoint(session, true);
         }
@@ -1711,12 +2020,48 @@ async fn submit_turn(
         engine_id,
         turn_id,
         events,
+        true,
     );
     Ok(store.snapshot())
 }
 
 fn format_acp_error(error: &acp_core::AcpError) -> String {
     format!("{}（故障类别：{}）", error, error.category())
+}
+
+/// 把一条已经接上的会话记进对话。
+///
+/// 选项是引擎回带的，跟着一起写进快照。清单不在这里抄：它由会话自己的事件流
+/// 落到传输层缓存里，调用方随后按同一个 key 去读，抄一份反而会盖住更新的推送。
+/// 阶段文案也不改：这次接上是为了读清单或续写，不是正在跑一轮。
+fn attach_opened(
+    app: &AppHandle,
+    conversation_id: &str,
+    engine_id: &str,
+    opened: Opened,
+) -> Result<(), String> {
+    let store = app.state::<Store>();
+    let presences = store.presences.lock().expect("presences").clone();
+    let mut model = store.model.lock().expect("model");
+    let session = session_mut(&mut model, conversation_id)?;
+    let owner = format!("commands-{}", now_ms());
+    session.pump_turn_id = Some(owner.clone());
+    session.connected = true;
+    session.acp_session_id = Some(opened.view.acp_session_id.clone());
+    session.options = options_dto(&opened.view.config_options);
+    store.checkpoint(session, true);
+    let snapshot = model.snapshot(&presences);
+    drop(model);
+    let _ = app.emit("conversation://snapshot", snapshot);
+    spawn_pump(
+        app.clone(),
+        conversation_id.into(),
+        engine_id.into(),
+        owner,
+        opened.events,
+        false,
+    );
+    Ok(())
 }
 
 fn apply_opened(app: &AppHandle, conversation_id: &str, opened: &Opened) {
@@ -1728,6 +2073,9 @@ fn apply_opened(app: &AppHandle, conversation_id: &str, opened: &Opened) {
         .iter_mut()
         .find(|session| session.id == conversation_id)
     {
+        if session.acp_session_id.as_deref() != Some(opened.view.acp_session_id.as_str()) {
+            session.commands = None;
+        }
         session.connected = true;
         session.acp_session_id = Some(opened.view.acp_session_id.clone());
         session.options = options_dto(&opened.view.config_options);
@@ -1886,14 +2234,15 @@ fn spawn_pump(
     engine_id: String,
     turn_id: String,
     mut events: broadcast::Receiver<AcpSessionEvent>,
+    observe_turn: bool,
 ) {
-    if engine_id == "claude" {
+    if observe_turn && engine_id == "claude" {
         watch_claude_background(app.clone(), conversation_id.clone(), turn_id.clone());
     }
     tauri::async_runtime::spawn(async move {
         let first_deadline = tokio::time::Instant::now() + FIRST_PROGRESS;
         let mut waiting_for_progress = true;
-        let mut prompt_running = true;
+        let mut prompt_running = observe_turn;
         loop {
             let deadline = if waiting_for_progress {
                 first_deadline
@@ -1907,6 +2256,11 @@ fn spawn_pump(
             };
             match received {
                 Ok(Ok(event)) => {
+                    if !observe_turn
+                        && !matches!(&event, AcpSessionEvent::Commands(_) | AcpSessionEvent::Closed { .. })
+                    {
+                        continue;
+                    }
                     waiting_for_progress &= !matches!(
                         &event,
                         AcpSessionEvent::Agent(_) | AcpSessionEvent::PermissionAsked { .. }
@@ -1967,6 +2321,16 @@ fn spawn_pump(
                 }
                 // 落后了只丢几条增量，不该把整轮对话掐掉。
                 Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(broadcast::error::RecvError::Closed)) if !observe_turn => {
+                    apply_event(
+                        &app,
+                        &conversation_id,
+                        &engine_id,
+                        &turn_id,
+                        AcpSessionEvent::Closed { reason: "引擎事件通道已关闭".into() },
+                    );
+                    break;
+                }
                 failure => {
                     let active = {
                         let store = app.state::<Store>();
@@ -2163,8 +2527,14 @@ fn apply_event(
             }
             false
         }
-        // 斜杠命令等后面做下拉时再消费。
-        AcpSessionEvent::Commands(_) => false,
+        // 引擎每次推的都是全量清单：整份替换，空数组就是「现在没有可用指令」。
+        AcpSessionEvent::Commands(commands) => {
+            session.commands_revision += 1;
+            session.commands = Some(commands);
+            session.commands_loading = false;
+            session.commands_error = None;
+            false
+        }
         AcpSessionEvent::PermissionAsked {
             request_id,
             title,
@@ -3071,10 +3441,38 @@ fn save_draft(store: State<Store>, input: DraftInput) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_agent_event, canonical_dsh_permission, dsh_has_running_tools, recover_pending_prompt,
-        settle_turn, Session, StopReasonKind,
+        apply_agent_event, canonical_dsh_permission, dsh_has_running_tools, finish_command_read,
+        recover_pending_prompt, settle_turn, CommandRead, Session, StopReasonKind,
     };
     use serde_json::json;
+
+    #[test]
+    fn command_read_keeps_a_newer_push_even_when_the_read_finishes_with_an_error() {
+        let mut session = Session::new("test".into(), String::new(), "codex".into());
+        let revision_at_start = session.commands_revision;
+        session.commands_revision += 1;
+        session.commands = Some(vec![json!({"name": "new"})]);
+        finish_command_read(
+            &mut session,
+            revision_at_start,
+            &Ok(CommandRead::declared(vec![json!({"name": "old"})])),
+        );
+        finish_command_read(&mut session, revision_at_start, &Err("连接失败".into()));
+        assert_eq!(session.commands, Some(vec![json!({"name": "new"})]));
+        assert!(session.commands_error.is_none());
+    }
+
+    #[test]
+    fn command_timeout_keeps_the_saved_list_but_an_empty_declaration_clears_it() {
+        let mut session = Session::new("test".into(), String::new(), "codex".into());
+        session.commands = Some(vec![json!({"name": "saved"})]);
+        let revision = session.commands_revision;
+        finish_command_read(&mut session, revision, &Ok(CommandRead::silent()));
+        assert_eq!(session.commands, Some(vec![json!({"name": "saved"})]));
+
+        finish_command_read(&mut session, revision, &Ok(CommandRead::declared(vec![])));
+        assert_eq!(session.commands, Some(vec![]));
+    }
 
     #[test]
     fn finishes_each_message_and_freezes_the_turn_clock() {
@@ -3327,8 +3725,12 @@ pub fn run() {
             network_settings::load_network_settings,
             network_settings::detect_network_proxies,
             network_settings::save_network_settings,
+            ssh_settings::load_ssh_connections,
+            ssh_settings::save_ssh_connections,
+            ssh_settings::test_ssh_connection,
             debug_handshake,
             engine_options,
+            session_commands,
             refresh_session_options,
             submit_turn,
             cancel_turn,

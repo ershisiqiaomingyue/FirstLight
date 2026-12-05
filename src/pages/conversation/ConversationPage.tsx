@@ -13,6 +13,7 @@ import {
   loadSnapshot,
   refreshSessionOptions,
   saveDraft,
+  sessionCommands,
   setSessionOption,
   submitTurn,
   watchSnapshot,
@@ -36,7 +37,7 @@ import { StatusPill } from "./StatusPill";
 import { TurnElapsed } from "./TurnElapsed";
 import { chatEngines, subscribeAgentModes } from "../settings/agentMode";
 import { surfaceFor } from "../settings/agentSurface";
-import type { ChatMessage, Inquiry, Option, Permission, PromptPreview, Session, Snapshot } from "./types";
+import type { ChatMessage, CommandState, Inquiry, Option, Permission, PromptPreview, Session, SlashCommand, Snapshot } from "./types";
 import "./conversation.css";
 
 /** 侧栏的「项目」是用户自己打开的目录，跟会话无关，所以自己存一份。 */
@@ -107,6 +108,40 @@ const inquiryExample: Inquiry = {
   ],
 };
 
+/** Debug 预览用的指令样本，形状跟引擎推来的清单一致。 */
+const commandExamples: SlashCommand[] = [
+  { name: "compact", description: "压缩上下文，丢掉已经不需要的历史", needsInput: false, inputHint: null },
+  { name: "review", description: "审阅指定分支上的改动", needsInput: true, inputHint: "要审阅的分支" },
+  { name: "init", description: "为当前项目生成说明文件", needsInput: false, inputHint: null },
+  { name: "help", description: "列出这个智能体支持的指令与用法", needsInput: false, inputHint: null },
+];
+
+/** Debug 面板里 `/` 菜单的几种状态，全部走正式组件，只换本地数据。 */
+function commandPreviewState(preview: PromptPreview): CommandState | null {
+  switch (preview) {
+    case "commands-loading":
+      return { commands: null, loading: true, error: null, note: "模拟引擎慢推送：清单要几秒才到，期间照常输入。" };
+    case "commands-empty":
+      return { commands: [], loading: false, error: null, note: "引擎申报了清单，只是此刻是空的。" };
+    case "commands-error":
+      return { commands: null, loading: false, error: "启动 acp 适配器失败：找不到 npx 入口", note: "读不到清单时仍可直接输入并发送。" };
+    case "commands-undeclared":
+      return { commands: null, loading: false, error: null, note: "这个引擎没有申报 `/` 指令，手写斜杠内容照常发送。" };
+    case "commands-timeout":
+      return {
+        commands: null,
+        loading: false,
+        error: null,
+        timedOut: true,
+        note: "等推送等超时了：这时不知道引擎申报了什么，话术不能写成「未申报」。",
+      };
+    case "commands-list":
+      return { commands: commandExamples, loading: false, error: null, note: "切换目标后菜单只显示当前智能体的清单。" };
+    default:
+      return null;
+  }
+}
+
 export function ConversationPage({ active, preview, promptPreview, onDismissPromptPreview, selectedId, onSelect }: {
   active: boolean;
   preview: boolean;
@@ -121,6 +156,13 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
   const [resizing, setResizing] = useState(false);
   const stopColumnDrag = useRef<(() => void) | null>(null);
   const refreshedSessionOptions = useRef(new Set<string>());
+  /** 同一条对话只主动补读一次 `/` 指令清单，之后靠引擎推送。 */
+  /**
+   * 按「智能体 + 目录」缓一份清单。还没建会话时它既是预读结果，也是刚建会话、引擎
+   * 还没开口时顶着用的那一份；请求按 key 编号，换目标只作废旧目标的在途请求。
+   */
+  const [newCommands, setNewCommands] = useState<{ key: string; state: CommandState } | null>(null);
+  const commandRequests = useRef(new Map<string, number>());
   const [loadingOptionsSession, setLoadingOptionsSession] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [workspace, setWorkspace] = useState("");
@@ -167,7 +209,10 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
 
   const session = snapshot?.sessions.find((item) => item.id === selectedId) ?? null;
   const permission = session?.permission;
-  const simulatedPrompt = !permission && !session?.inquiry ? promptPreview : null;
+  // `/` 指令的预览只影响输入区上方的清单，不替换待处理的问答卡片。
+  const simulatedPrompt = !permission && !session?.inquiry && (promptPreview === "permission" || promptPreview === "inquiry")
+    ? promptPreview
+    : null;
   const dshFeed = useDshActivity(active && session?.dshSessionId ? session.id : undefined,
     session?.connected ?? false, undefined, session?.dshSessionId);
   const [childSelection, setChildSelection] = useState<{ sessionId: string; child: DshChild }>();
@@ -350,6 +395,81 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
 
   const orb = session && composerPhase ? visibleOrb(composerPhase, backgroundOnly ? "working" : session.orb) : null;
   const canSend = draft.trim().length > 0 && !submitting && !controlsDisabled;
+
+  /**
+   * `/` 指令：会话自己的清单是权威来源，引擎每次推 `available_commands_update` 就整份替换；
+   * 新对话按「智能体 + 目录」预热一条候选会话，选中智能体后立刻可用，第一条消息会认领它。
+   */
+  const commandsEngineId = session?.engineId ?? pending?.engineId ?? engineId;
+  const commandsWorkspace = session ? session.workspace : workspace.trim() || defaultWorkspace;
+  const commandsTarget = `${commandsEngineId}|${commandsWorkspace}`;
+  const sessionCommandsTarget = session ? `session:${session.id}` : null;
+  const commandsReady = Boolean(commandsEngineId && commandsWorkspace && engine?.status === "ready");
+  const liveSessionId = session?.id ?? null;
+  const readCommands = useCallback(async (
+    engineId: string,
+    targetWorkspace: string,
+    key: string,
+    force = false,
+    conversationId?: string,
+  ) => {
+    const request = (commandRequests.current.get(key) ?? 0) + 1;
+    commandRequests.current.set(key, request);
+    setNewCommands({ key, state: { commands: null, loading: true, error: null } });
+    try {
+      const read = await sessionCommands({ engineId, workspace: targetWorkspace, conversationId, forceRefresh: force });
+      if (commandRequests.current.get(key) !== request) return;
+      setNewCommands({ key, state: { commands: read.commands, loading: false, error: null, timedOut: read.timedOut } });
+    } catch (reason) {
+      if (commandRequests.current.get(key) !== request) return;
+      setNewCommands({ key, state: { commands: null, loading: false, error: String(reason) } });
+    }
+  }, []);
+  useEffect(() => {
+    if (!active || liveSessionId !== null || !commandsReady) return;
+    const timer = window.setTimeout(() => {
+      void readCommands(commandsEngineId, commandsWorkspace, commandsTarget);
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      // 换目标后旧请求作废，慢到的结果不许盖住新目标的清单。
+      commandRequests.current.set(commandsTarget, (commandRequests.current.get(commandsTarget) ?? 0) + 1);
+    };
+  }, [active, liveSessionId, commandsEngineId, commandsWorkspace, commandsTarget, commandsReady, readCommands]);
+  // 持久化的清单可先显示，但打开对话仍需连接原会话并订阅更新。
+  useEffect(() => {
+    if (!active || !liveSessionId || !sessionCommandsTarget || !commandsReady) return;
+    void readCommands(commandsEngineId, commandsWorkspace, sessionCommandsTarget, false, liveSessionId);
+    return () => {
+      commandRequests.current.set(sessionCommandsTarget, (commandRequests.current.get(sessionCommandsTarget) ?? 0) + 1);
+    };
+  }, [active, commandsEngineId, commandsWorkspace, commandsReady, liveSessionId, sessionCommandsTarget, readCommands]);
+  const sessionRead = newCommands && newCommands.key === sessionCommandsTarget
+    ? newCommands.state
+    : null;
+  const sessionCommandState: CommandState | null = session ? {
+    commands: session.commands ?? null,
+    loading: session.commandsLoading || (session.commands == null && sessionRead?.loading === true),
+    error: session.commandsError ?? (session.commands == null ? sessionRead?.error : null) ?? null,
+    timedOut: session.commands == null ? sessionRead?.timedOut : undefined,
+  } : null;
+  const pendingCommandState: CommandState | null = newCommands?.key === commandsTarget
+    ? newCommands.state
+    : commandsReady ? { commands: null, loading: true, error: null } : null;
+  const previewCommandState = commandPreviewState(promptPreview);
+  const commandState = previewCommandState ?? sessionCommandState ?? pendingCommandState;
+
+  function retryCommands() {
+    if (previewCommandState) {
+      toast.info("预览不重试", { description: "Debug 里的失败状态不会真的去读引擎。" });
+      return;
+    }
+    if (session && sessionCommandsTarget) {
+      void readCommands(session.engineId, session.workspace, sessionCommandsTarget, true, session.id);
+      return;
+    }
+    void readCommands(commandsEngineId, commandsWorkspace, commandsTarget, true);
+  }
 
   useEffect(() => {
     try {
@@ -762,6 +882,9 @@ export function ConversationPage({ active, preview, promptPreview, onDismissProm
               canSend={canSend && !simulatedPrompt}
               phase={simulatedPrompt ? "waiting_permission" : composerPhase}
               onChange={setDraft}
+              commands={commandState}
+              commandPreview={previewCommandState === null ? null : promptPreview}
+              onRetryCommands={retryCommands}
               onPick={() => void pickWorkspace()}
               allowPick={!session}
               onSend={() => void send()}

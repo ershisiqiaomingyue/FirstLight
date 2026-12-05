@@ -5,7 +5,7 @@
 //! configOptions、权限请求）都在 `acp-core` 里实现，这里不再写第二遍。
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use acp_core::{
     builtin_presets, AcpError, AcpResult, AcpSessionEvent, EngineInfo, EngineManager, EngineStore,
@@ -250,6 +250,25 @@ pub struct Opened {
     pub events: broadcast::Receiver<AcpSessionEvent>,
 }
 
+/// 临时探针会话：单独一个 `EngineManager` + 临时存档文件，读完就整份关掉。
+///
+/// 只用于「重新读一遍智能体选项」：那件事要的就是一个没被当前对话改过的干净进程。
+/// 指令清单不走这条路 —— 清单要从这条对话自己的会话里读。
+struct Probe {
+    manager: EngineManager,
+    preset: String,
+    key: String,
+    store_path: PathBuf,
+}
+
+impl Probe {
+    async fn finish(self) {
+        self.manager.close_session(&self.preset, &self.key).await;
+        self.manager.shutdown_all().await;
+        let _ = std::fs::remove_file(&self.store_path);
+    }
+}
+
 /// 所有引擎共用的一个管理入口（内部按 engine id 分桶）。
 pub struct AgentBackend {
     manager: EngineManager,
@@ -428,6 +447,18 @@ impl AgentBackend {
     /// 在隔离的 ACP 进程里重新读取智能体选项，避免复用正在运行的旧进程缓存，
     /// 也不影响用户当前的对话会话。
     pub async fn refresh_options(&self, engine_id: &str, cwd: &Path) -> AcpResult<Vec<Value>> {
+        let (probe, view) = self.probe_session(engine_id, cwd).await?;
+        let mut options = view.config_options;
+        if engine_id == "dsh" {
+            crate::dsh_models::filter_options(&mut options);
+        }
+        probe.finish().await;
+        Ok(options)
+    }
+
+    /// 起一个隔离的 ACP 进程并建临时会话，把「引擎在 `session/new` 之后才声明的
+    /// 东西」读出来。调用方读完必须 `Probe::finish()`。
+    async fn probe_session(&self, engine_id: &str, cwd: &Path) -> AcpResult<(Probe, SessionView)> {
         let preset = preset_id(engine_id)?;
         let mut profile = self.manager.profile(preset).await?;
         if engine_id == "dsh" {
@@ -452,25 +483,99 @@ impl AgentBackend {
             "firstlight-options-{}-{nonce}.json",
             std::process::id()
         ));
-        let probe = EngineManager::new(EngineStore::new(&store_path));
-        probe.upsert_profile(profile).await?;
+        let manager = EngineManager::new(EngineStore::new(&store_path));
+        manager.upsert_profile(profile).await?;
         let key = format!("options-{}-{nonce}", std::process::id());
-        let result = async {
-            probe.connect(preset).await?;
-            let view = probe
-                .new_session(preset, &key, cwd.to_path_buf(), PermissionPolicy::DenyAll)
-                .await?;
-            let mut options = view.config_options;
-            if engine_id == "dsh" {
-                crate::dsh_models::filter_options(&mut options);
+        let probe = Probe {
+            manager,
+            preset: preset.to_string(),
+            key: key.clone(),
+            store_path,
+        };
+        probe.manager.connect(preset).await?;
+        match probe
+            .manager
+            .new_session(preset, &key, cwd.to_path_buf(), PermissionPolicy::DenyAll)
+            .await
+        {
+            Ok(view) => Ok((probe, view)),
+            Err(error) => {
+                probe.finish().await;
+                Err(error)
             }
-            Ok(options)
         }
-        .await;
-        probe.close_session(preset, &key).await;
-        probe.shutdown_all().await;
-        let _ = std::fs::remove_file(store_path);
-        result
+    }
+
+    /// 当前对话自己的 ACP 会话里已经缓存的指令清单。
+    ///
+    /// `None` = 引擎压根没申报（这个智能体没有 `/` 指令）；`Some(vec![])` = 申报了
+    /// 但当前没有可用指令。两者在界面上是不同的话术，不能合并成「空」。
+    pub async fn declared_commands(
+        &self,
+        engine_id: &str,
+        conversation_key: &str,
+    ) -> AcpResult<Option<Vec<Value>>> {
+        let preset = preset_id(engine_id)?;
+        Ok(self
+            .manager
+            .declared_commands(preset, conversation_key)
+            .await)
+    }
+
+    /// 等这个会话的指令清单。引擎在 `session/new` 响应之后才推，订阅者接上去的
+    /// 那一刻清单往往还没到。
+    pub async fn wait_for_commands(
+        &self,
+        engine_id: &str,
+        conversation_key: &str,
+        timeout: Duration,
+    ) -> AcpResult<Option<Vec<Value>>> {
+        let preset = preset_id(engine_id)?;
+        Ok(self
+            .manager
+            .wait_for_commands(preset, conversation_key, timeout)
+            .await)
+    }
+
+    /// 预热会话的对话键：按「智能体 + 目录」定。
+    ///
+    /// 还没发第一条消息的对话没有对话 id，`/` 菜单先按这个键建一条候选会话；
+    /// 第一条消息发出时 `lib.rs::submit_turn` 调 `adopt` 把它认领给对话 id，所以
+    /// 不会为同一条对话多建一条空会话。
+    pub fn warm_key(engine_id: &str, cwd: &Path) -> String {
+        format!("warm|{engine_id}|{}", cwd.to_string_lossy())
+    }
+
+    /// 给「还没发第一条消息的对话」预热一条会话：`/` 菜单的清单从这条会话读。
+    ///
+    /// 这条会话是**真的**会话，不是临时探针 —— 第一条消息会把它认领过去接着用，
+    /// 所以预热不会白做，引擎那边也不会多出一条空会话。同一个「智能体 + 目录」
+    /// 反复预热只会复用同一条（`new_session` 的复用分支）。
+    pub async fn warm(
+        &self,
+        engine_id: &str,
+        cwd: &Path,
+        surface: agent_catalog::Surface,
+    ) -> AcpResult<Opened> {
+        let key = Self::warm_key(engine_id, cwd);
+        self.open(engine_id, &key, cwd, PermissionPolicy::Ask, surface)
+            .await
+    }
+
+    /// 把预热会话认领给 `conversation_key`，返回它原来的 ACP session id。
+    ///
+    /// 没有可认领的预热会话时返回 `None`，调用方照常新建。
+    pub async fn adopt(
+        &self,
+        engine_id: &str,
+        cwd: &Path,
+        conversation_key: &str,
+    ) -> Option<String> {
+        let preset = preset_id(engine_id).ok()?;
+        let from = Self::warm_key(engine_id, cwd);
+        self.manager
+            .adopt_session(preset, &from, conversation_key)
+            .await
     }
 
     pub async fn prompt(

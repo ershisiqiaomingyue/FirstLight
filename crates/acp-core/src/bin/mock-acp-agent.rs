@@ -6,6 +6,9 @@
 //! - `authenticate` / `logout`:成功
 //! - `session/new`:会话 id `sess-N`,configOptions 带一个 `model` 选择器;
 //!   响应之后再推一条 `available_commands_update`(模拟真实适配器的时序)
+//! - 指令清单形态由 `MOCK_ACP_COMMANDS` 控制:`default` 一条 `compact`、
+//!   `none` 不推(引擎不支持)、`empty` 推空清单、`replace` 每轮结束换成另一份、
+//!   `clear` 每轮结束推空清单、`early` 抢在 `session/new` 响应之前推(测暂存补投)
 //! - `session/load`:回带 configOptions(模拟「回放历史」那一路)
 //! - `session/resume`:回带 configOptions(模拟 DSH:只续上下文,不回放)
 //! - `session/prompt`:流式发送 thought / message chunk / 工具卡,然后按
@@ -21,17 +24,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, AuthMethod, AuthMethodAgent, AvailableCommand, AvailableCommandsUpdate,
-    CancelNotification,
-    ContentBlock, ContentChunk, Implementation, InitializeRequest, InitializeResponse,
-    NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest,
-    PromptResponse, ReadTextFileRequest,
-    ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest, ResumeSessionRequest,
-    ResumeSessionResponse,
-    SessionConfigOption, SessionConfigSelectOption,
-    SessionConfigSelectOptions, SessionId, SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, StopReason, TextContent, ToolCall, ToolCallId,
-    ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind, WriteTextFileRequest,
+    AgentCapabilities, AuthMethod, AuthMethodAgent, AvailableCommand, AvailableCommandInput,
+    AvailableCommandsUpdate, CancelNotification, ContentBlock, ContentChunk, Implementation,
+    InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse, PermissionOption,
+    PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest, ReadTextFileResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse,
+    SessionConfigOption, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, StopReason, TextContent, ToolCall, ToolCallId, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind, UnstructuredCommandInput, WriteTextFileRequest,
     WriteTextFileResponse,
 };
 use agent_client_protocol::v1::ConnectionTo;
@@ -44,6 +45,34 @@ struct MockState {
 }
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+
+/// `MOCK_ACP_COMMANDS` 决定这台 mock 引擎怎么申报斜杠指令。
+///
+/// - 未设置 / `default`:建会话后推一条 `compact`(真实适配器的时序)
+/// - `none`:一条都不推(引擎不支持斜杠指令)
+/// - `empty`:推空清单(支持,但当前没有可用指令)
+/// - `replace`:建会话后推 `compact`,之后每轮结束再推一份不同的全量清单
+/// - `early`:抢在 `session/new` 响应之前就把清单推出去(协议允许,时序更坏)
+fn command_mode() -> String {
+    std::env::var("MOCK_ACP_COMMANDS").unwrap_or_else(|_| "default".into())
+}
+
+fn initial_commands() -> Vec<AvailableCommand> {
+    match command_mode().as_str() {
+        "none" => Vec::new(),
+        "empty" => Vec::new(),
+        _ => vec![AvailableCommand::new("compact", "压缩上下文")],
+    }
+}
+
+fn replaced_commands() -> Vec<AvailableCommand> {
+    vec![
+        AvailableCommand::new("review", "审阅改动").input(
+            AvailableCommandInput::Unstructured(UnstructuredCommandInput::new("要审阅的分支")),
+        ),
+        AvailableCommand::new("init", "初始化项目"),
+    ]
+}
 
 fn model_options() -> SessionConfigOption {
     SessionConfigOption::select(
@@ -137,19 +166,41 @@ async fn main() -> Result<(), agent_client_protocol::Error> {
                     .cancelled
                     .insert(session_id.clone(), false);
                 let _ = request.cwd;
+                let mode = command_mode();
+                if mode == "early" {
+                    // 协议只要求「通知可以随时来」,不保证排在响应之后:
+                    // 这条会在客户端登记会话之前到达,只能靠暂存补投接住。
+                    let _ = emit(
+                        &connection,
+                        &session_id,
+                        SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(
+                            initial_commands(),
+                        )),
+                    )
+                    .await;
+                    // 留出足够时间让客户端先收下这条通知(它这会儿还没这个会话),
+                    // 否则「通知和响应谁先被处理」就成了运气,测不出暂存这条路。
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    return responder.respond(
+                        NewSessionResponse::new(session_id).config_options(vec![model_options()]),
+                    );
+                }
                 // 和 claude-code-acp 一样:斜杠指令清单在响应「之后」才推
                 // (适配器里是 setTimeout(0))。客户端这会儿还没订阅会话事件,
                 // 所以清单只能靠会话缓存接住 —— 集成测试就测这一条。
                 let push = connection.clone();
                 let push_session = session_id.clone();
+                let commands = initial_commands();
+                let silent = mode == "none";
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    if silent {
+                        return;
+                    }
                     let _ = emit(
                         &push,
                         &push_session,
-                        SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(
-                            vec![AvailableCommand::new("compact", "压缩上下文")],
-                        )),
+                        SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(commands)),
                     )
                     .await;
                 });
@@ -343,6 +394,31 @@ async fn main() -> Result<(), agent_client_protocol::Error> {
                 } else {
                     StopReason::EndTurn
                 };
+                // `replace` / `clear` 档:每轮结束再推一份全量清单,验证「整份替换」
+                // 而不是追加,以及空数组能清空菜单。
+                match command_mode().as_str() {
+                    "replace" => {
+                        let _ = emit(
+                            &connection,
+                            &session_id,
+                            SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(
+                                replaced_commands(),
+                            )),
+                        )
+                        .await;
+                    }
+                    "clear" => {
+                        let _ = emit(
+                            &connection,
+                            &session_id,
+                            SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(
+                                Vec::new(),
+                            )),
+                        )
+                        .await;
+                    }
+                    _ => {}
+                }
                 responder.respond(PromptResponse::new(stop))
             },
             agent_client_protocol::on_receive_request!(),

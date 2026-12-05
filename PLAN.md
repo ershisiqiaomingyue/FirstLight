@@ -1,6 +1,8 @@
 # FirstLight 工作计划
 
-下一步：分别用已登录的 Codex / Claude 订阅账号、实际第三方余额接口验证真实数据；未识别的厂商认证方式按需扩充。
+下一步：验收新版智能体 `/` 指令。桌面验证有缓存的旧对话重启后收到更新、同目录会话隔离、不支持恢复时保留原 ID、空闲推送和中文输入法组合态。DeepSeek Harness 账户恢复后补验实际清单。通过后按[开发总需求](docs/bot-conversation-worktree-requirements.md)推进第 2 项本机 worktree。
+
+独立待验收：使用已登录的 Codex / Claude 订阅账号和实际第三方余额接口验证额度，按需扩充未识别的厂商认证方式。
 
 ## 进度
 - 新建 PLAN.md，运行 `rg -n 下一步 PLAN.md`，已定位当前任务。
@@ -949,3 +951,61 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - StartupUpdates.tsx 展开时监听窗口内外部点击，只收起悬浮窗，不拦截外部按钮事件；TypeScript 检查退出 0。
 - design.md 记录点击外部立即收起；rg 命中。
 - SSH 调研已核对 core-libs da26bdd、remote-core/russh_runtime、FirstLight ACP 启动和插件需求，新增 docs/ssh-execution-plugin-design.md；章节与空白检查完成，仅方案，未改运行代码或连接远端。
+- Cargo.toml 直接引用同级 core-libs 的 remote-core，不复制 russh 实现。定向 git diff --check 通过。
+- Cargo.toml 初次解析因两套 libsqlite3-sys 冲突，FirstLight 对齐共享库的 rusqlite 0.32，仅会话存储消费该依赖。
+- 为 SSH 主机清单提供按发行通道隔离的设置路径。定向 git diff --check 通过。
+- 注册 SSH 设置读取、保存和 russh 测试入口。定向 git diff --check 通过。
+- 设置的开发环境分组新增 SSH 入口。定向 git diff --check 通过。
+- ssh_settings.rs 保存共享连接配置并用 russh 执行真实验证；强制 known_hosts 校验，密码仅用于本次连接。rustfmt --check 通过。
+- SshSettings.tsx 支持多主机添加、编辑、移除、保存和 russh 测试，采用 Rain UI 与 Sonner。定向 git diff --check 通过。
+- design.md 记录公共 SSH 设置、remote-core、known_hosts 与凭据约定；Cargo.lock 锁定共享依赖，定向 diff 检查通过。npm run build 完成 624 个模块。
+- SSH 集成验证：Rust 全量 45/45（含会话存储重开），前端生产构建成功，git diff --check 通过；已启动 tauri dev 供设置入口验收。
+- CUA 开发版 PID 30904、窗口 7672616 后台核对设置 SSH 入口、添加主机表单和空表单测试按钮禁用，撤销未保存草稿并结束会话。未连接真实 SSH 主机。先完成独立提交 636a7cb，SSH 草案留待讨论。
+- 已核对本机 Orca 的 worktree、普通会话、Bot、群组与退出托管源码。新增 docs/bot-conversation-worktree-requirements.md，覆盖三类 SSH、六阶段与验收；章节与空白检查通过，新增文件 diff 无空白诊断。
+- SSH 历史草案指向已确认的新方案；相对链接目标与草案空白检查通过。下一步从本机 worktree 与既有对话回归做起。
+- 总需求置顶待开发清单，首项补 ACP 斜杠指令的加载、续接、隔离、输入、Debug 和验收。合并 SSH 历史草案的传输和配置约束。章节和空白检查通过。
+- 对话调度测试流程改为持续回归，调整总需求链接并保留首版双窗口、回执丢失和历史同步验收；定向 diff 检查通过。
+- 插件需求改为引用当前开发总需求；定向 diff 检查通过。
+- 删除 docs/conversation-dispatch-requirements-20261204.md。已落地调度规则并回归，总需求保留约束及独立测试流程；已验证 docs 内无引用。
+- 删除 docs/ssh-execution-plugin-design.md。三场景与传输要求已合并到总需求，旧插件定位已被替代；已验证 docs 内无引用。
+- 删除对话页首版需求。首版对话进入维护，关键回归用例并入持续测试；旧调度需求同步删除后已验证 docs 内无引用。
+- 置顶下一步改为智能体斜杠指令，保留额度专项待验收。更新文档中 7 个本地 Markdown 链接、定向 diff 与新增文档空白检查通过。
+
+### 智能体 `/` 指令（待开发清单第 1 项）
+
+- ACP 层：transport.rs 在会话条目缓存 `available_commands_update` 原文；manager.rs 新增 `declared_commands`、`session_commands`、`wait_for_commands`，新建与续接先置 `None`，`register_session` 回填；map.rs 把指令映射为 `{ name, description, needsInput, inputHint }`，名字不带前导 `/`，`inputHint` 取自 `UnstructuredCommandInput.hint`。
+- mock-acp-agent.rs 新增 `MOCK_ACP_COMMANDS`（`default`、`none`、`empty`、`replace`、`clear`），`default` 在 `session/new` 响应后 20 ms 推清单，`replace` 在 `session/prompt` 响应前推替换清单，用于复现通知晚于响应、整体替换与清空。
+- 验证：在 `crates` 目录跑 `cargo test -p acp-core`，`running 37 tests` / `test result: ok. 37 passed`，`tests\integration.rs` `running 10 tests` / `test result: ok. 10 passed; 0 failed`（含超时、空清单、替换、A→B→A 隔离、迟到通知不覆盖新选择）。
+- Tauri 层：Session/SessionDto 增 `commands`、`commands_loading`、`commands_error`；`Model.command_catalogs` 按 `engine_id|workspace` 复用预取；`apply_event` 的 `AcpSessionEvent::Commands` 整份替换；新增 `#[tauri::command] session_commands(engine_id, workspace, conversation_id, force_refresh)`；ACP 复用路径在 `submit_turn` 里按 `declared_commands` 回填。`cargo check` 输出 `Finished dev profile ... in 1.75s`。
+- 前端：types.ts 增 `SlashCommand`、`CommandState` 与 5 种 `commandPreview`；api.ts 暴露 `sessionCommands`；新增 SlashCommands.tsx（`slashQuery` `/^\/([^\s/]*)$/`、三级排序过滤、`slashInsertion`、`listbox` 菜单）；Composer.tsx 接菜单与键鼠；ConversationPage.tsx 以会话快照优先、非陈旧请求号丢过期响应、300 ms 去抖读取；DebugPanel.tsx 增「斜杠指令清单 / 斜杠读取中 / 斜杠空清单 / 斜杠读取失败 / 斜杠未声明」五种预览。
+- 验证：`& node_modules\.bin\tsc.cmd --noEmit` 退出 0；`& pnpm build` 输出 `✓ built in 3.43s`（`dist/assets/index-X_YRaRW5.js 1,440.15 kB │ gzip: 468.26 kB`）。
+- 桌面实测（cua-driver，开发版 PID 10628、窗口 7475800，会话 `firstlight-slash`）：Claude Code 新会话清单 100 条，既有会话 96 条（`/compact`、`/code-review`、`/cua-driver`、`/cua-sandboxes` 等带参数提示）；输入 `/` 打开菜单，标题显示 `匹配「c」` 与 `已匹配 / 总数`，首项高亮可见；`/cu` 过滤为 `匹配「cu」`，Esc 关闭且草稿保留为 `/cu`，再输入一个字重新打开；`/cua` 命中 6/96，Enter 回填为 `/cua-driver` 并同时关闭菜单（避免下一次 Enter 二次选中）。
+- 桌面实测非触发用例：`cd /usr/bin`、`/usr/bin`、`/照片/2026`、`你好世界`、空草稿均不打开菜单。手写未申报的 `/plugin` 仍经常规 prompt 发送一次并收到回复。读取失败态在 Claude 侧余额 403 期间出现，显示原因、「仍可直接输入并发送」与重试按钮。
+- 视觉修正：表头增加下内边距并禁止收缩、页脚禁止收缩，`.composer-slash-list` 关闭横向滚动并改用细滚动条，页脚箭头字形改文字「方向键选择」。
+- 本轮未验证，留待下一轮：↑↓ 在真机的连续高亮移动（cua-driver 后台 PostMessage 把单次 `down` 投成选中，属驱动投递问题，代码路径未复现异常）；真实中文输入法组合态（本轮只用文本注入验证 `你好世界` 不触发）；Codex 与 DeepSeek Harness 的实际清单（未取到）；Debug 五态预览逐个点击；快速 A↔B 引擎切换的隔离。以上除真实中文输入法组合态外已在下文补验。
+- 验收期间发现 FirstLight 的 WebView2 渲染进程涨到 4.9 GB（整组 6.8 GB、CPU 7.1%），关闭开发实例后整机 WebView2 合计从 7837 MB 回落到 2057 MB。疑似 CUA 反复整树快照放大 Chromium 无障碍树，未定位到应用自身泄漏；后续桌面验收改为按需读取局部元素，不再连续整树快照。
+- 复验智能体斜杠指令：ACP 单测 37/37、集成 10/10、Tauri cargo check、pnpm build 与 diff 检查通过。用真实适配器对默认开发工作区分别执行 initialize 和 session/new，未发送 prompt。Claude Code 0.114.0 下发 100 条，Codex ACP 2.13.0 下发 134 条，DeepSeek Harness 建会话成功、14 秒内未下发。CUA 后台定位并打开新建对话、进入输入区，消息文本投递被 Tauri 后台路由拒绝，完整桌面交互待验收。已结束 CUA 会话并关闭验收实例。静态审核未通过：预热未复用、冷恢复清单错用、早到通知丢弃、Debug 预览侵入真实草稿，另有键盘与状态问题。
+- 静态审核的四条问题已逐条落地并真机复验（cua-driver 后台，开发版 PID 37732、窗口 2297134，会话 `firstlight-slash2`）：早到通知改由 `hold_early_notification` / `flush_early_notifications` 暂存后回放；冷恢复的清单只写前端、不写快照；每次读取按 `engine_id|workspace` 单独记请求号；Debug 预览跑在 `previewDraft` 沙盒里，Enter 与提交被拦，真实草稿不动。
+- Debug 五态逐个点击通过：读取失败（`读取指令失败` + 原因 + 「仍可直接输入并发送。」+ 重试，点重试只有 `预览不重试` 提示、不发引擎请求）、未声明（`这个智能体没有声明 / 指令`）、空清单（`引擎当前没有可用指令`）、读取中（`正在读取这个智能体的指令…`）、清单（4 条示例，✕ 可关）。切换预览标识会重置示例草稿：在读取失败预览里注入 `hel`（标题 `匹配「hel」`）后切到清单预览，标题回到 `可用指令`、输入区回到 `/`。
+- 修掉预览里 ✕ 关不掉菜单：`onDismiss` 原先写 `dismissed="/"`，而预览态不看 `dismissed`，改为 `onDismiss={closeMenu}`。
+- 修掉错误态表头徽标错用：`state.commands` 为空时一律显示 `未声明`，DeepSeek 探测报错时会同时出现「未声明」和「读取指令失败」；改为 `state.error ? "读取失败"`。热更新后复验表头显示 `读取失败`。
+- ↑↓ 高亮与自动滚动真机通过：清单 100 条时连按 8 次 `down`，高亮向下移动、列表自动跟随（截图里首行已滚到 `/cua-sandboxes`、活动项是 `/lark-base`）。上一轮记的「PostMessage 把单次 down 投成选中」不成立，批量投递即可复现连续移动。`hel` 过滤成 `匹配「hel」`、Esc 关闭并保留草稿、退格清空后菜单关闭。
+- 引擎清单与切换隔离：Claude Code 显示 `可用指令 100 / 100`；Codex 显示 `98 / 98`（本轮 2.13.0 实测，与上一轮记的 134 条不一致，以本次观测的 98 为准）。Claude 还在 `读取中` 时立刻切到 Codex，Codex 当场出 `98 / 98`，十余秒后仍是 `98 / 98`（Claude 的迟到结果没有覆盖），再切回 Claude 恢复 `100 / 100`。
+- DeepSeek Harness（本机 `codeArts-ds`）：首次探测 9 秒后报 `无效的引擎档案 dsh: 无法替换旧 DSH 模型 overlay: 系统找不到指定的文件。 (os error 2) (故障类别: invalid_profile)`；点重试重新读引擎，10 秒后落到 `未声明`。所以该智能体不是「迟迟不下发」，而是先报错、重试后确认不声明。
+- 本轮检查：`npm run build` `✓ built in 4.63s`（仍有既有 >500 kB chunk 提示）、`npm test` 31/31、`cargo test --manifest-path src-tauri\Cargo.toml --lib` 46/46、`git diff --check` 退出 0。
+- 仍未验证：真实中文输入法组合态（只做过文本注入，没有走 `compositionstart` / `compositionend`）；已登录的 Codex / Claude 订阅账号额度与真实第三方余额接口。
+- Codex 额度根因已复现并修复：app-server initialize 后必须先发 initialized 通知，再请求 account/read 与 account/rateLimits/read；首发查询因缺少此握手超时，统一显示无法查询。实测当前登录账号返回 chatgpt、Plus、5 小时 1%、7 天 83%。agent_usage 定向测试 7/7 通过，新增 chatgptAuthTokens 识别测试后待复跑；cargo fmt 全仓检查仍报告其他既有文件格式差异。
+- 首发复用预热会话真机通过：点「开始对话」预热出的 DSH 会话 `2fe0ae67-5c38-4b74-b1c4-61012eadc048`（`~\.dsh\storages\session_projcache` 里 cwd 为 `~\.fl\dev\workspaces\default`）就是会话「只回复 OK」的 `acp_session_id`；发出首条「只回复 OK」之后 `~\.dsh\sessions\--C-Users-95233-.fl-dev-workspaces-default--` 仍是空目录（没有第二条 ACP 会话），该 projcache 里出现「只回复 OK」原文。代码对应 `EngineManager::adopt_session` 与集成测试 `adopted_warm_session_is_reused_by_the_conversation`、`adopt_is_refused_after_the_engine_restarts`。
+- 重启后续接原会话真机通过：整包重启（`npm run tauri dev`，进程 39008、窗口 1246852）后逐条打开旧对话，`~\.fl\dev\sessions\conversations.sqlite3` 里的 `acp_session_id` 全部保持原值——「只回复 OK」仍是 `2fe0ae67…`（打开时 projcache 被 `session/load` 重写）、`/cua-spaces` 仍是 `2a59500c…`、`/zzz-undeclared-probe` 仍是 `bf3de17d…`；`~\.dsh\sessions\…workspaces-default--` 与 `~\.claude\projects\C--Users-95233--fl-dev-workspaces-default` 都没有新增会话文件。
+- 清单按会话隔离真机通过：`/cua-spaces` 与 `/zzz-undeclared-probe` 同为 Claude Code、同一目录，菜单分别显示 96 条与 100 条，各自等于存储里该会话自己的 `commands` 快照；没有再出现同一个 `engine_id|workspace` 缓存被两条对话共用。
+- 等待超时语义真机通过：DSH 对话里输入 `/`，表头「可用指令」右侧徽标是 `等待超时`，正文为 `还没等到指令清单` / `引擎没在等待时间内推送清单，这不等于它没有 / 指令。` / `仍可直接输入并发送。` 并带「重试」；存储里该会话 `commands` 仍是 `None`，没有把超时写成空清单。
+- Debug `斜杠等待超时` 预览通过：顶部 Debug →「斜杠等待超时」用同一套组件渲染 `等待超时` 徽标、`还没等到指令清单` 与「重试」，另加一行预览说明；预览态点「发送」不发引擎请求（存储里消息数仍为 1、`acp_session_id` 未变）。
+- 本轮检查：`cargo test --manifest-path src-tauri\Cargo.toml --lib` 46/46、`cargo test -p acp-core` 13/13、`npm test` 31/31、`git diff --check` 退出 0。
+- 本轮仍未验证：真实中文输入法组合态；DeepSeek Harness 与 Claude 账户余额不足（`Insufficient Balance` / `API Error: 403 insufficient balance`），没有拿到真实模型回复，「等待窗口内是否真的不下发清单」仍只有超时观测。
+- ConversationPage.tsx 按对话 ID 隔离指令读取，打开已有缓存的会话仍刷新，移除同目录清单兜底。定向 diff 检查通过。
+- lib.rs 为已有对话串行化恢复与发送，菜单恢复失败保留原会话 ID，空闲恢复后持续消费指令与断线事件。定向 diff 检查通过。
+- ConversationPage.tsx 在收到该对话自己的清单后，清除前端旧读取错误的显示。定向 diff 检查通过。
+- lib.rs 让后到的读取结果保留等待期间收到的指令推送。定向 diff 检查通过。
+- lib.rs 添加较晚读取不能覆盖新推送、超时保留和空清单清除两项回归测试。定向 diff 检查通过。
+- 四项指令问题修复检查：Tauri 48/48（含迟到读取和空清单）、ACP 集成 13/13、前端 31/31，修正旧 DTO 可缺省 commands 的类型后生产构建通过。PLAN.md 的下一步更新为新版桌面复验，尚未在三个真实引擎上重跑。
+- 新版真机复验 PID 240 / 窗口 853886，CUA 后台局部控件：两条 Claude 同目录旧对话各显示 100 条，旧 ID 保留；Codex 新对话首发前 134 条，旧对话 session/load 返回 no rollout found，原 ID 保留，切回旧对话未显示新对话清单；DSH 旧对话等待超时，原 ID 保留。只读 SQLite 核对共 7 条对话，未发送消息。已结束 CUA 会话。空闲主动更新、能力明确不支持恢复、真实中文 IME 尚待对应场景复验。

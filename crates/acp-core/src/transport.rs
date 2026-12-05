@@ -19,12 +19,12 @@ use agent_client_protocol::v1::schema::{
     InitializeRequest, InitializeResponse, MultiSelectItems,
     PermissionOptionId, PermissionOptionKind, ReadTextFileRequest, ReadTextFileResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionNotification, TextContent, WriteTextFileRequest,
-    WriteTextFileResponse,
+    SelectedPermissionOutcome, SessionNotification, SessionUpdate, TextContent,
+    WriteTextFileRequest, WriteTextFileResponse,
 };
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, UntypedMessage};
-use tokio::sync::{oneshot, RwLock};
+use tokio::sync::{broadcast, oneshot, RwLock};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -89,6 +89,12 @@ pub enum PermissionPolicy {
 /// 等用户作答的最长时间。超时按拒绝 —— 引擎侧的本轮工具调用失败,但回合继续,
 /// 不至于让整个对话停在一个没人看的弹窗上。
 const PERMISSION_WAIT: Duration = Duration::from_secs(120);
+
+/// 会话登记前最多暂存多少条通知。
+///
+/// 正常适配器只会在响应前推一两条(指令清单),给到 64 条足够;
+/// 无上限的话,一个一直不提登记会话的引擎能把内存吃光。
+const EARLY_NOTIFICATION_LIMIT: usize = 64;
 
 /// 引擎握手信息(initialize 响应的可序列化视图)。
 #[derive(Debug, Clone, serde::Serialize)]
@@ -175,7 +181,10 @@ pub struct SessionEntry {
     ///
     /// 只在会话建立后推一次,而那时前端还没开回合、没人订阅事件,所以
     /// 缓存住这份清单,「刚连上就能用 `/` 菜单」才做得到。
-    pub commands: Vec<serde_json::Value>,
+    ///
+    /// `None` 与空清单必须分开:前者是「引擎压根没声明」,后者是「声明了但
+    /// 现在没有可用指令」,界面上是两种状态。
+    pub commands: Option<Vec<serde_json::Value>>,
 }
 
 /// 连接层共享状态:会话表 + 连接句柄 + 关闭路径(memoize,§7.7)。
@@ -191,6 +200,12 @@ pub struct EngineShared {
     pending_permissions: RwLock<HashMap<String, oneshot::Sender<String>>>,
     /// 挂起中的提问:request_id → 用户提交的表单；`None` 表示拒绝。
     pending_inquiries: RwLock<HashMap<String, oneshot::Sender<Option<serde_json::Value>>>>,
+    /// 会话登记之前就到达的通知。
+    ///
+    /// 协议不保证 `available_commands_update` 一定排在 `session/new` 响应之后:
+    /// 抢在响应前推的适配器,通知到达时本地还没有会话项。这里按 ACP session id
+    /// 暂存,`register_session` 登记完立刻按原顺序补投,不能当垃圾丢掉。
+    early_notifications: RwLock<HashMap<String, Vec<SessionNotification>>>,
     /// request_id 的序号(引擎级,够用且不重复)。
     permission_seq: AtomicU64,
 }
@@ -204,6 +219,7 @@ impl EngineShared {
             shutdown: CancellationToken::new(),
             pending_permissions: RwLock::new(HashMap::new()),
             pending_inquiries: RwLock::new(HashMap::new()),
+            early_notifications: RwLock::new(HashMap::new()),
             permission_seq: AtomicU64::new(0),
         })
     }
@@ -285,12 +301,70 @@ impl EngineShared {
             match sessions.get(&acp_session) {
                 Some(entry) => (entry.events.clone(), entry.key.clone()),
                 None => {
-                    debug!(engine = %self.engine_id, session = %acp_session, "no local session entry; dropping update");
+                    // 还没登记:多半是抢在 `session/new` 响应前推的清单更新。
+                    // 暂存,等 `register_session` 补投,别丢。
+                    self.hold_early_notification(acp_session, notification)
+                        .await;
                     return;
                 }
             }
         };
-        for mapped in map_session_update(&key, &notification.update) {
+        self.dispatch_mapped(&acp_session, &key, &events, &notification.update)
+            .await;
+    }
+
+    /// 会话还没登记时暂存一条通知(有上限,超了丢最旧的并留日志)。
+    async fn hold_early_notification(&self, acp_session: String, notification: SessionNotification) {
+        let mut early = self.early_notifications.write().await;
+        let buffer = early.entry(acp_session.clone()).or_default();
+        if buffer.len() >= EARLY_NOTIFICATION_LIMIT {
+            warn!(
+                engine = %self.engine_id,
+                session = %acp_session,
+                limit = EARLY_NOTIFICATION_LIMIT,
+                "too many pre-registration updates; dropping the oldest"
+            );
+            buffer.remove(0);
+        }
+        debug!(
+            engine = %self.engine_id,
+            session = %acp_session,
+            buffered = buffer.len(),
+            "session not registered yet; buffering update"
+        );
+        buffer.push(notification);
+    }
+
+    /// 登记完成后把暂存的通知按原顺序补投。
+    ///
+    /// 由 `EngineManager::register_session` 在会话项写入后调用。这里要读会话表,
+    /// 所以调用方必须先放开自己的写锁,否则同一把锁重入会卡住。
+    pub async fn flush_early_notifications(&self, acp_session_id: &str) {
+        let held = {
+            let mut early = self.early_notifications.write().await;
+            early.remove(acp_session_id)
+        };
+        let Some(pending) = held else { return };
+        debug!(
+            engine = %self.engine_id,
+            session = %acp_session_id,
+            count = pending.len(),
+            "flushing pre-registration updates"
+        );
+        for notification in pending {
+            self.route_notification(notification).await;
+        }
+    }
+
+    /// 把一条已映射的更新落进缓存并推给订阅者。
+    async fn dispatch_mapped(
+        &self,
+        acp_session: &str,
+        key: &str,
+        events: &broadcast::Sender<AcpSessionEvent>,
+        update: &SessionUpdate,
+    ) {
+        for mapped in map_session_update(key, update) {
             let payload = match &mapped {
                 MappedEvent::Agent(value) => AcpSessionEvent::Agent(value.clone()),
                 MappedEvent::ConfigOptions(options) => {
@@ -301,8 +375,9 @@ impl EngineShared {
                     // 清单先落进会话缓存:它通常在没有任何订阅者的时候到达
                     // (引擎在 `session/new` 响应之后立刻推),丢给广播就没了。
                     let mut sessions = self.sessions.write().await;
-                    if let Some(entry) = sessions.get_mut(&acp_session) {
-                        entry.commands = commands.clone();
+                    if let Some(entry) = sessions.get_mut(acp_session) {
+                        // 整份替换:引擎每次推的都是全量清单,空数组即清空。
+                        entry.commands = Some(commands.clone());
                     }
                     AcpSessionEvent::Commands(commands.clone())
                 }
@@ -621,6 +696,8 @@ pub(crate) async fn spawn_engine(
             info!(engine = %settle_shared.engine_id, "ACP engine connection closed");
         }
         settle_shared.shutdown.cancel();
+        // 连接没了,暂存的通知也不会有人来登记会话了,一起清掉。
+        settle_shared.early_notifications.write().await.clear();
         let mut sessions = settle_shared.sessions.write().await;
         for (_, entry) in sessions.drain() {
             let _ = entry.events.send(AcpSessionEvent::Closed {

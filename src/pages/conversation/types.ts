@@ -74,6 +74,16 @@ export interface Option {
   choices: Choice[];
 }
 
+/** 引擎在 `available_commands_update` 里声明的 `/` 指令（协议里不带前导斜杠）。 */
+export interface SlashCommand {
+  name: string;
+  description: string;
+  /** 这条指令后面要跟参数，例如 `/review 分支名`。 */
+  needsInput: boolean;
+  /** 引擎给参数的提示文本；协议只提供这一句，没有就别编。 */
+  inputHint: string | null;
+}
+
 export interface InquiryOption {
   value: string;
   label: string;
@@ -96,7 +106,16 @@ export interface Inquiry {
   fields: InquiryField[];
 }
 
-export type PromptPreview = "permission" | "inquiry" | null;
+export type PromptPreview =
+  | "permission"
+  | "inquiry"
+  | "commands-list"
+  | "commands-loading"
+  | "commands-empty"
+  | "commands-error"
+  | "commands-undeclared"
+  | "commands-timeout"
+  | null;
 
 export interface Session {
   id: string;
@@ -121,6 +140,30 @@ export interface Session {
   dshSessionId?: string | null;
   backgroundToolMessageIds?: string[];
   options: Option[];
+  /**
+   * 本会话自己的 ACP session 申报的 `/` 指令。`null` = 引擎没申报，`[]` = 申报了
+   * 但现在没有可用指令；两者在菜单里话术不同，不能合并。
+   */
+  commands?: SlashCommand[] | null;
+  /** 正在等清单（预热探测或等引擎推送）。 */
+  commandsLoading?: boolean;
+  /** 读清单失败的原因，例如连不上引擎。 */
+  commandsError?: string | null;
+}
+
+/**
+ * 输入区 `/` 菜单的取数状态。`commands` 的 `null`（引擎没申报）与 `[]`（申报了但当前
+ * 没有可用指令）是两种话术，不能合并。`timedOut` 是第三件事：等了一下没等到推送，
+ * 这时不知道引擎申报了什么，话术不能写成「未申报」。
+ */
+export interface CommandState {
+  commands: SlashCommand[] | null;
+  loading: boolean;
+  error: string | null;
+  /** 等推送超时：清单不知道，不当作「引擎没申报」。 */
+  timedOut?: boolean;
+  /** Debug 预览的场景说明，正式路径不填。 */
+  note?: string | null;
 }
 
 export interface Snapshot {

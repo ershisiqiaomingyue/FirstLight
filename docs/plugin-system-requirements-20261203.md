@@ -2,7 +2,7 @@
 
 更新日期：2026-12-03  
 状态：产品范围已约定，技术接口待验证  
-关联需求：[Agent / Bot 总需求](agent-bots-requirements-20261202.md) · [对话页需求](conversation-page-requirements-20261202.md)
+关联需求：[Agent / Bot 早期需求](agent-bots-requirements-20261202.md) · [FirstLight 开发总需求](bot-conversation-worktree-requirements.md)
 
 ## 1. 产品范围
 

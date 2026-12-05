@@ -1301,6 +1301,185 @@
   color: var(--composer-action-disabled-foreground);
 }
 
+/*
+ * 输入区的 `/` 指令菜单：浮在输入框上沿，宽度跟输入框一致。
+ * 挂在 BorderBeam 外面，免得光效容器的圆角把菜单切掉。
+ */
+.composer-shell {
+  position: relative;
+}
+
+.composer-slash {
+  position: absolute;
+  z-index: 40;
+  right: 0;
+  bottom: calc(100% + 10px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(340px, 46vh);
+  padding: 8px;
+  border: 1px solid var(--composer-edge);
+  border-radius: 18px;
+  background: var(--floating-surface);
+  box-shadow: 0 18px 40px hsl(var(--background) / 0.5);
+}
+
+.composer-slash-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: hsl(var(--muted-foreground));
+}
+
+.composer-slash-title {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+.composer-slash-meta {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-slash-close {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  color: hsl(var(--muted-foreground));
+}
+
+.composer-slash-close:hover {
+  background: var(--composer-control-hover);
+  color: hsl(var(--foreground));
+}
+
+.composer-slash-close:focus-visible {
+  outline: 2px solid var(--composer-action-focus);
+  outline-offset: 1px;
+}
+
+.composer-slash-note {
+  padding: 0 6px;
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+}
+
+.composer-slash-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--composer-edge) transparent;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+.composer-slash-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.composer-slash-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.composer-slash-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--composer-edge);
+}
+
+.composer-slash-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  text-align: left;
+}
+
+.composer-slash-item:hover,
+.composer-slash-item-active {
+  background: var(--composer-control-hover);
+}
+
+.composer-slash-item:focus-visible {
+  outline: 2px solid var(--composer-action-focus);
+  outline-offset: -2px;
+}
+
+.composer-slash-name {
+  flex: none;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+.composer-slash-hint {
+  flex: none;
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+}
+
+.composer-slash-desc {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-slash-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.composer-slash-state-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.composer-slash-state-text strong {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+.composer-slash-state button {
+  flex: none;
+  margin-left: auto;
+}
+
+.composer-slash-foot {
+  flex: none;
+  padding: 4px 6px 0;
+  border-top: 1px solid var(--composer-edge);
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+}
+
 /* Rain UI Select renders its trigger as a combobox button. */
 .new-session-dialog button[role="combobox"] {
   border-color: transparent;

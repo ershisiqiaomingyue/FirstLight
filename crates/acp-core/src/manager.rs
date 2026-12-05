@@ -360,7 +360,7 @@ impl EngineManager {
                 permission_policy,
                 cwd,
                 config_options: config_options.clone(),
-                commands: Vec::new(),
+                commands: None,
             },
             acp_session_id.clone(),
         )
@@ -473,7 +473,7 @@ impl EngineManager {
                 permission_policy,
                 cwd,
                 config_options: config_options.clone(),
-                commands: Vec::new(),
+                commands: None,
             },
             acp_session_id.to_string(),
         )
@@ -517,31 +517,52 @@ impl EngineManager {
                         reused.config_options = existing.config_options.clone();
                     }
                     // 指令清单只在会话建立时推一次,重开时同样要沿用。
-                    if reused.commands.is_empty() {
+                    if reused.commands.is_none() {
                         reused.commands = existing.commands.clone();
                     }
                     reused
                 }
                 _ => entry,
             };
-            sessions.insert(acp_session_id, entry);
+            sessions.insert(acp_session_id.clone(), entry);
+            // 会话项已经在了,再放开写锁去补投暂存的通知:
+            // 补投自己要读会话表,握着写锁重入会卡死。
+            drop(sessions);
+            running
+                .handle
+                .shared
+                .flush_early_notifications(&acp_session_id)
+                .await;
         }
     }
 
     /// 会话当前登记的斜杠指令(引擎在 `available_commands_update` 里声明的)。
-    pub async fn session_commands(
+    ///
+    /// `None` 表示引擎还没推过——要么不支持,要么推送还没到;`Some(vec![])` 才是
+    /// 「引擎明确声明了,只是现在没有指令」。界面要区分这两种状态,所以不合并成空列表。
+    pub async fn declared_commands(
         &self,
         engine_id: &str,
         conversation_key: &str,
-    ) -> Vec<serde_json::Value> {
+    ) -> Option<Vec<serde_json::Value>> {
         let Ok(running) = self.running(engine_id).await else {
-            return Vec::new();
+            return None;
         };
         let sessions = running.shared.sessions.read().await;
         sessions
             .values()
             .find(|entry| entry.key == conversation_key)
-            .map(|entry| entry.commands.clone())
+            .and_then(|entry| entry.commands.clone())
+    }
+
+    /// 会话当前登记的斜杠指令,未声明时退化成空列表。
+    pub async fn session_commands(
+        &self,
+        engine_id: &str,
+        conversation_key: &str,
+    ) -> Vec<serde_json::Value> {
+        self.declared_commands(engine_id, conversation_key)
+            .await
             .unwrap_or_default()
     }
 
@@ -550,30 +571,32 @@ impl EngineManager {
     /// 引擎是在 `session/new` 的响应**之后**才推 `available_commands_update` 的
     /// (适配器里是 `setTimeout(..., 0)`),所以客户端必须在拿到会话后立刻订阅,
     /// 否则那条推送会在没有订阅者时被丢掉,`/` 菜单永远是空的。
+    ///
+    /// 返回值与 [`Self::declared_commands`] 同义:超时仍未推送是 `None`,不是空列表。
     pub async fn wait_for_commands(
         &self,
         engine_id: &str,
         conversation_key: &str,
         timeout: std::time::Duration,
-    ) -> Vec<serde_json::Value> {
-        let cached = self.session_commands(engine_id, conversation_key).await;
-        if !cached.is_empty() {
-            return cached;
+    ) -> Option<Vec<serde_json::Value>> {
+        if let Some(cached) = self.declared_commands(engine_id, conversation_key).await {
+            return Some(cached);
         }
         let Ok(mut events) = self.subscribe(engine_id, conversation_key).await else {
-            return Vec::new();
+            return None;
         };
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return Vec::new();
+                // 等不到推送不等于没有清单:订阅期间缓存可能已经被别人填上了。
+                return self.declared_commands(engine_id, conversation_key).await;
             }
             match tokio::time::timeout(remaining, events.recv()).await {
-                Ok(Ok(AcpSessionEvent::Commands(commands))) => return commands,
+                Ok(Ok(AcpSessionEvent::Commands(commands))) => return Some(commands),
                 Ok(Ok(_)) => continue,
-                Ok(Err(_)) => return Vec::new(),
-                Err(_) => return Vec::new(),
+                Ok(Err(_)) => return None,
+                Err(_) => return self.declared_commands(engine_id, conversation_key).await,
             }
         }
     }
@@ -902,6 +925,43 @@ impl EngineManager {
             }
         }
         None
+    }
+
+    /// 把预热建好的会话认领给真正要用它的对话 key。
+    ///
+    /// `/` 菜单在还没发第一条消息的对话里，先按「智能体 + 目录」建一条候选会话，清单是从
+    /// 这条会话读出来的。第一条消息不能另建一条 —— 那样预热白做，引擎那边还多出一条空
+    /// 会话。这里把绑定换到对话 key 上，随后 `new_session` 会走进复用分支，拿到同一个
+    /// ACP session。
+    ///
+    /// 没有可认领的候选会话（还没预热、已被关掉、或这条对话自己已经连上了）返回 `None`，
+    /// 调用方照常新建即可。
+    pub async fn adopt_session(
+        &self,
+        engine_id: &str,
+        from_key: &str,
+        to_key: &str,
+    ) -> Option<String> {
+        if from_key == to_key {
+            return None;
+        }
+        let (shared, acp_session_id) = {
+            let mut engines = self.engines.write().await;
+            let running = engines.get_mut(engine_id)?;
+            // 这条对话已经有自己的会话:不复用,免得多出一条空会话互相顶替。
+            if running.by_conversation.contains_key(to_key) {
+                return None;
+            }
+            let id = running.by_conversation.remove(from_key)?;
+            running.by_conversation.insert(to_key.to_string(), id.clone());
+            (running.handle.shared.clone(), id)
+        };
+        // 会话项里的 key 是映射事件、定位对话用的,跟着一起换,不能留旧值。
+        if let Some(entry) = shared.sessions.write().await.get_mut(&acp_session_id) {
+            entry.key = to_key.to_string();
+        }
+        info!(engine = engine_id, session = %acp_session_id, from = from_key, to = to_key, "认领预热会话");
+        Some(acp_session_id)
     }
 
     /// 关闭单个会话(对话被删除时调用)。

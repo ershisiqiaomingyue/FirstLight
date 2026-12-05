@@ -205,6 +205,18 @@ export function DebugPanel({
     { label: "智能体额度", run: onPreviewUsage },
     { label: "额度接口设置", run: onPreviewUsageSettings },
     { label: "更新进度", run: () => onPreviewUpdates("progress") },
+    // 斜杠指令的浮层只能由事件驱动出现，这里几种状态各给一个可重复触发的入口。
+    ...([
+      ["斜杠指令清单", "commands-list"],
+      ["斜杠读取中", "commands-loading"],
+      ["斜杠空清单", "commands-empty"],
+      ["斜杠读取失败", "commands-error"],
+      ["斜杠未声明", "commands-undeclared"],
+      ["斜杠等待超时", "commands-timeout"],
+    ] as const).map(([label, kind]) => ({
+      label,
+      run: () => onPromptPreviewChange(promptPreview === kind ? null : kind),
+    })),
   ];
 
   return (

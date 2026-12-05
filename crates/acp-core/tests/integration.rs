@@ -24,6 +24,20 @@ fn resume_only_profile() -> acp_core::EngineProfile {
     profile
 }
 
+/// 指定斜杠指令申报形态的 mock 引擎(档位见 `mock-acp-agent` 的 `MOCK_ACP_COMMANDS`)。
+fn commands_profile(mode: &str) -> acp_core::EngineProfile {
+    let mut profile = mock_agent_profile();
+    profile.env.insert("MOCK_ACP_COMMANDS".into(), mode.into());
+    profile
+}
+
+fn command_names(commands: &[serde_json::Value]) -> Vec<String> {
+    commands
+        .iter()
+        .map(|command| command["name"].as_str().unwrap_or("?").to_string())
+        .collect()
+}
+
 fn temp_store(tag: &str) -> EngineStore {
     let dir = std::env::temp_dir().join(format!("acp-core-it-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -399,15 +413,203 @@ async fn engine_commands_are_cached_for_late_subscribers() {
     // 回合,而回合里引擎一般不会重推)。
     let commands = manager
         .wait_for_commands("mock", "conv-cmd", Duration::from_secs(5))
-        .await;
-    assert_eq!(commands.len(), 1, "got: {commands:?}");
-    assert_eq!(commands[0]["name"], "compact");
+        .await
+        .expect("引擎在响应之后推了清单,必须等到");
+    assert_eq!(command_names(&commands), vec!["compact"]);
     assert_eq!(commands[0]["needsInput"], false);
+    assert_eq!(commands[0]["inputHint"], serde_json::Value::Null);
     // 已经缓存过之后再问,必须立刻拿到(不再等超时)。
     let again = manager
         .wait_for_commands("mock", "conv-cmd", Duration::from_millis(1))
-        .await;
+        .await
+        .expect("已缓存");
     assert_eq!(again.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+/// 引擎压根不申报指令时必须是 `None` 而不是空清单:界面要能说「这个智能体没有
+/// `/` 指令」,而不是转圈等一个永远不来的推送。
+#[tokio::test]
+async fn undeclared_commands_are_none_not_an_empty_list() {
+    let manager = EngineManager::new(temp_store("commands-none"));
+    manager
+        .upsert_profile(commands_profile("none"))
+        .await
+        .unwrap();
+    manager.connect("mock").await.unwrap();
+
+    let cwd = std::env::temp_dir().join(format!("acp-core-it-cmd-none-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+    manager
+        .new_session("mock", "conv-none", cwd.clone(), PermissionPolicy::ApproveFirst)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        manager
+            .wait_for_commands("mock", "conv-none", Duration::from_millis(300))
+            .await,
+        None,
+        "一直没推就是未声明"
+    );
+    assert!(manager.declared_commands("mock", "conv-none").await.is_none());
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+/// 明说「有指令能力但当前没有」的引擎推空清单,界面上是「空清单」而非「未声明」。
+#[tokio::test]
+async fn empty_command_list_is_declared_not_missing() {
+    let manager = EngineManager::new(temp_store("commands-empty"));
+    manager
+        .upsert_profile(commands_profile("empty"))
+        .await
+        .unwrap();
+    manager.connect("mock").await.unwrap();
+
+    let cwd = std::env::temp_dir().join(format!("acp-core-it-cmd-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+    manager
+        .new_session("mock", "conv-empty", cwd.clone(), PermissionPolicy::ApproveFirst)
+        .await
+        .unwrap();
+
+    let commands = manager
+        .wait_for_commands("mock", "conv-empty", Duration::from_secs(5))
+        .await;
+    assert_eq!(commands, Some(Vec::new()), "推了空清单要拿到 Some([])");
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+/// 引擎抢在 `session/new` 响应之前推清单(协议允许)时,通知到达那一刻本地还没有
+/// 会话项。以前这种更新被直接丢掉,菜单只能永远显示「未声明」;现在要先暂存,
+/// 等会话登记完立刻补投。
+#[tokio::test]
+async fn commands_pushed_before_the_new_session_response_are_not_dropped() {
+    let manager = EngineManager::new(temp_store("commands-early"));
+    manager
+        .upsert_profile(commands_profile("early"))
+        .await
+        .unwrap();
+    manager.connect("mock").await.unwrap();
+
+    let cwd = std::env::temp_dir().join(format!("acp-core-it-cmd-early-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+    manager
+        .new_session("mock", "conv-early", cwd.clone(), PermissionPolicy::ApproveFirst)
+        .await
+        .unwrap();
+
+    // 通知比登记早 150ms 到,补投在登记完成的同一刻发生,所以这里几乎不用等。
+    let commands = manager
+        .wait_for_commands("mock", "conv-early", Duration::from_secs(5))
+        .await
+        .expect("响应之前推的清单也必须补投进缓存");
+    assert_eq!(command_names(&commands), vec!["compact"]);
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+/// 回合里再推一份清单时是整份替换,不是往旧清单后面追加;参数提示也要带过来。
+#[tokio::test]
+async fn command_list_is_replaced_wholesale_then_cleared() {
+    let manager = EngineManager::new(temp_store("commands-replace"));
+    manager
+        .upsert_profile(commands_profile("replace"))
+        .await
+        .unwrap();
+    manager.connect("mock").await.unwrap();
+
+    let cwd = std::env::temp_dir().join(format!("acp-core-it-cmd-rep-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+    manager
+        .new_session("mock", "conv-rep", cwd.clone(), PermissionPolicy::ApproveFirst)
+        .await
+        .unwrap();
+    let first = manager
+        .wait_for_commands("mock", "conv-rep", Duration::from_secs(5))
+        .await
+        .expect("首份清单");
+    assert_eq!(command_names(&first), vec!["compact"]);
+
+    // 订阅之后跑一轮:回合结束时引擎换一份清单过来。
+    let mut events = manager.subscribe("mock", "conv-rep").await.unwrap();
+    manager
+        .prompt("mock", "conv-rep", "随便说一句".into())
+        .await
+        .unwrap();
+    let mut replaced = None;
+    while replaced.is_none() {
+        let event = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("等得到回合内推送")
+            .expect("通道还开着");
+        if let AcpSessionEvent::Commands(commands) = event {
+            replaced = Some(commands);
+        }
+    }
+    let replaced = replaced.unwrap();
+    assert_eq!(
+        command_names(&replaced),
+        vec!["review", "init"],
+        "整份替换,不能和上一份合并"
+    );
+    assert_eq!(replaced[0]["needsInput"], true);
+    assert_eq!(replaced[0]["inputHint"], "要审阅的分支");
+    assert_eq!(replaced[1]["needsInput"], false);
+    // 缓存也要跟着换:重开对话时读到的是新的一份。
+    assert_eq!(
+        command_names(&manager.session_commands("mock", "conv-rep").await),
+        vec!["review", "init"]
+    );
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+/// 引擎推空数组就是清空:列表不能留着上一份不放。
+#[tokio::test]
+async fn empty_push_clears_the_command_list() {
+    let manager = EngineManager::new(temp_store("commands-clear"));
+    manager
+        .upsert_profile(commands_profile("clear"))
+        .await
+        .unwrap();
+    manager.connect("mock").await.unwrap();
+
+    let cwd = std::env::temp_dir().join(format!("acp-core-it-cmd-clr-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+    manager
+        .new_session("mock", "conv-clr", cwd.clone(), PermissionPolicy::ApproveFirst)
+        .await
+        .unwrap();
+    let first = manager
+        .wait_for_commands("mock", "conv-clr", Duration::from_secs(5))
+        .await
+        .expect("首份清单");
+    assert_eq!(command_names(&first), vec!["compact"]);
+
+    let mut events = manager.subscribe("mock", "conv-clr").await.unwrap();
+    manager
+        .prompt("mock", "conv-clr", "随便说一句".into())
+        .await
+        .unwrap();
+    let mut cleared = false;
+    while !cleared {
+        let event = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("等得到回合内推送")
+            .expect("通道还开着");
+        if let AcpSessionEvent::Commands(commands) = event {
+            cleared = commands.is_empty();
+        }
+    }
+    assert_eq!(
+        manager.declared_commands("mock", "conv-clr").await,
+        Some(Vec::new()),
+        "清空后是「声明了空清单」,不是「未声明」"
+    );
 
     let _ = std::fs::remove_dir_all(&cwd);
 }
@@ -561,4 +763,67 @@ fn process_is_alive(pid: u32) -> bool {
             .map(|status| status.success())
             .unwrap_or(false)
     }
+}
+
+/// `/` 菜单预热出来的候选会话，第一条消息要接着用：认领之后按对话键建会话，
+/// 拿到的必须是同一条 ACP 会话，否则预热白做，引擎那边还会多出一条空会话。
+#[tokio::test]
+async fn adopted_warm_session_is_reused_by_the_conversation() {
+    let manager = EngineManager::new(temp_store("adopt"));
+    manager.upsert_profile(mock_agent_profile()).await.unwrap();
+    manager.connect("mock").await.unwrap();
+    let cwd = std::env::temp_dir().join(format!("acp-core-it-adopt-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+
+    let warm_key = format!("warm|mock|{}", cwd.to_string_lossy());
+    let warm = manager
+        .new_session("mock", &warm_key, cwd.clone(), PermissionPolicy::Ask)
+        .await
+        .unwrap();
+    manager.subscribe("mock", &warm_key).await.unwrap();
+
+    let adopted = manager.adopt_session("mock", &warm_key, "conv-adopt").await;
+    assert_eq!(adopted.as_deref(), Some(warm.acp_session_id.as_str()));
+
+    // 旧键必须一起解绑：还挂着的话，下一次预热会抱到别人的会话上。
+    assert!(
+        manager.subscribe("mock", &warm_key).await.is_err(),
+        "the warm key must be unbound after adoption"
+    );
+    assert!(
+        manager.adopt_session("mock", &warm_key, "conv-adopt").await.is_none(),
+        "adoption cannot happen twice"
+    );
+
+    let reopened = manager
+        .new_session("mock", "conv-adopt", cwd.clone(), PermissionPolicy::Ask)
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.acp_session_id, warm.acp_session_id,
+        "the first message must reuse the warm session"
+    );
+}
+
+/// 预热会话只在自己那条引擎进程里有效。引擎被换掉（权限档变更、程序换新）
+/// 之后不能再认领一个已经死掉的会话 id。
+#[tokio::test]
+async fn adopt_is_refused_after_the_engine_restarts() {
+    let manager = EngineManager::new(temp_store("adopt-gone"));
+    manager.upsert_profile(mock_agent_profile()).await.unwrap();
+    manager.connect("mock").await.unwrap();
+    let cwd = std::env::temp_dir().join(format!("acp-core-it-adopt-gone-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
+
+    let warm_key = format!("warm|mock|{}", cwd.to_string_lossy());
+    manager
+        .new_session("mock", &warm_key, cwd.clone(), PermissionPolicy::Ask)
+        .await
+        .unwrap();
+
+    manager.shutdown_engine("mock").await;
+    assert!(
+        manager.adopt_session("mock", &warm_key, "conv-gone").await.is_none(),
+        "a session on a dead engine must not be adopted"
+    );
 }

@@ -151,11 +151,13 @@ async fn read_codex(mode: &mut UsageMode) -> ReadResult {
             Some(1) if response.get("error").is_none() => send
                 .write_all(b"{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}\n")
                 .await.map_err(|_| UNAVAILABLE)?,
+            Some(1) => return Err(UNAVAILABLE),
+            Some(2) if response.get("result").is_some() => send
+                .write_all(b"{\"id\":3,\"method\":\"account/rateLimits/read\",\"params\":{}}\n")
+                .await.map_err(|_| UNAVAILABLE)?,
             Some(2) if response.get("result").is_some() => {
                 *mode = codex_mode(&response["result"]);
                 if !matches!(mode, UsageMode::Account) { return Ok(vec![]); }
-                send.write_all(b"{\"id\":3,\"method\":\"account/rateLimits/read\"}\n")
-                    .await.map_err(|_| UNAVAILABLE)?;
             }
             Some(3) if response.get("result").is_some() => return Ok(codex_windows(&response["result"])),
             Some(1..=3) => return Err(UNAVAILABLE),
@@ -499,6 +501,17 @@ mod tests {
             UsageMode::Account
         ));
         assert!(matches!(claude_mode(&json!({})), UsageMode::Unknown));
+    }
+
+    #[test]
+    fn codex_accepts_chatgpt_auth_tokens_from_the_logged_in_account() {
+        let mode = codex_mode(&json!({
+            "account": {
+                "type": "chatgptAuthTokens",
+                "email": "codex@example.com"
+            }
+        }));
+        assert!(matches!(mode, UsageMode::Account));
     }
 
     #[test]

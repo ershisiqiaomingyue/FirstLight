@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppIcon, Button, Input, Select, UICard } from "rain-ui";
 import { AgentSettings } from "./AgentSettings";
 import { NetworkSettings } from "./NetworkSettings";
+import { SshSettings } from "./SshSettings";
 import type { AgentUsageSettingsProps } from "./AgentUsageSettings";
 import "./settings.css";
 
@@ -12,6 +13,7 @@ const groups = [
   { label: "开发环境", items: [
     { id: "agents", label: "智能体", icon: "bot", keywords: "Agent CLI 模型 DeepSeek Claude Codex 思考强度 交互模式 额度 用量 余额 胶囊" },
       { id: "network", label: "网络", icon: "settings", keywords: "代理 proxy HTTP HTTPS 网络" },
+    { id: "ssh", label: "SSH", icon: "terminal", keywords: "远程 主机 russh 连接 密钥 工作区" },
   ] },
 ] as const;
 type SettingsSection = (typeof groups)[number]["items"][number]["id"];
@@ -121,6 +123,7 @@ export function SettingsPage({ active, usage, onDismissUsagePreview }: {
           )}
           {section === "agents" && <AgentSettings active={active} usage={usage} />}
           {section === "network" && <NetworkSettings />}
+          {section === "ssh" && <SshSettings />}
         </div>
       </div>
     </section>

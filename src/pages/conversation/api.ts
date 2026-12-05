@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Handshake, Option, Snapshot } from "./types";
+import type { Handshake, Option, SlashCommand, Snapshot } from "./types";
 
 export function loadSnapshot(): Promise<Snapshot> {
   return invoke<Snapshot>("snapshot");
@@ -109,6 +109,34 @@ export function refreshSessionOptions(conversationId: string): Promise<Option[]>
 /** Debug 浮窗用：把 connect → initialize → session/new 走一遍。 */
 export function debugHandshake(engineId: string): Promise<Handshake> {
   return invoke<Handshake>("debug_handshake", { engineId });
+}
+
+/**
+ * 读取 `/` 指令清单。
+ *
+ * - 已有对话：传 `conversationId`，从它自己的 ACP session 读；重启后打开的历史对话会先把
+ *   它自己那条会话恢复回来再读，恢复不了就报错。
+ * - 新建对话：只传 `engineId` + `workspace`，后端预热一条候选会话去问，第一条消息会把它
+ *   认领过去接着用。
+ *
+ * `commands` 为 `null` 且 `timedOut` 为真，表示等了一下没等到推送 —— 这和「引擎申报了什么」
+ * 是两件事，界面不能把它画成「未申报」。真正的「没申报」由调用方按从没读到清单来判定。
+ */
+export function sessionCommands(input: {
+  engineId: string;
+  workspace?: string;
+  conversationId?: string;
+  forceRefresh?: boolean;
+}): Promise<{ commands: SlashCommand[] | null; timedOut: boolean }> {
+  return invoke<{ commands: SlashCommand[] | null; timedOut: boolean }>(
+    "session_commands",
+    {
+      engineId: input.engineId,
+      workspace: input.workspace ?? null,
+      conversationId: input.conversationId ?? null,
+      forceRefresh: input.forceRefresh ?? false,
+    },
+  );
 }
 
 const optionCatalogs = new Map<string, {
