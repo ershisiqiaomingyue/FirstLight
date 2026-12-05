@@ -20,6 +20,7 @@
 
 /* 整行可展开的那层按钮：没有底色，hover 只叠一层薄前景色。
    不要用 bg-muted/NN——muted 是填充色，压在设置面板上又脏又不跟深色主题走。 */
-.settings-row:hover {
+.settings-row:hover,
+.settings-usage-row:hover > .settings-row {
   background-color: color-mix(in srgb, hsl(var(--foreground)) 5%, transparent);
 }

@@ -1,6 +1,6 @@
 # FirstLight 工作计划
 
-下一步：已上线导航额度胶囊的 Codex / Claude 查询；用已登录订阅账号复测实时百分比和实体鼠标悬停、键盘退出，再按需接其他智能体。
+下一步：分别用已登录的 Codex / Claude 订阅账号、实际第三方余额接口验证真实数据；未识别的厂商认证方式按需扩充。
 
 ## 进度
 - 新建 PLAN.md，运行 `rg -n 下一步 PLAN.md`，已定位当前任务。
@@ -895,3 +895,57 @@ pm run build 通过；TS 类型检查与 Vite 构建完成，保留既有大 chu
 - AgentSettings.tsx 删除只允许 ACP chat 后不可达的 CLI 分支，`npm run build` 通过（621 模块，只有 Tailwind 和包体警告）。
 - Windows CUA 后台验收开发构建（PID 34276，窗口 1839644）：胶囊在设置上方；Debug 示例显示 5 小时、7 天、Sonnet 及重置时间，后台点按可退出示例。截图核对周用量 65%（UIA 未返回该数字文本）。实时查询 Codex 返回读取失败，Claude 返回未使用订阅登录；现场无实时数值，实体悬停和键盘未独立回放。已 end_session。
 - 最终验证：前端 `npm test` 31 通过，Rust `cargo test --manifest-path src-tauri/Cargo.toml --lib --offline` 40 通过，`npm run build` 和 `cargo build --manifest-path src-tauri/Cargo.toml --features custom-protocol --offline` 均通过。
+- agent_usage.rs：用厂商账号状态区分未登录、API 或查询失败；新增按需查询 DeepSeek 官方 API 余额。定向 Rust 测试退出码 0。
+- usagePreferences.ts：默认两家、保留全关、过滤未知及重复项目，Node 3 个断言通过。
+- AgentUsage.tsx 按选择查询和渲染，显示完整状态及多币种余额；TSX 语法诊断 0。
+- App.tsx 接入额度选择和持久化，rg 命中两处消费者及保存逻辑。
+- DesktopChrome.tsx 向胶囊传递选择，rg 命中类型与属性。
+- SettingsPage.tsx 新增可搜索的智能体额度分类和 Rain UI 开关；rg 命中标题和开关事件。
+- agent-usage.css 胶囊两端留白 10px、统一中心、相邻项目之间加入 12px 短线；PostCSS 解析通过。
+- agent_usage.rs：仅当 Claude 确认使用 claude.ai 账号时才读取本地订阅凭据，避免误读旧账号；rustfmt 检查通过。
+- design.md 更新状态口径、显示设置和留白规范；rg 命中。
+- 上一条 rustfmt 首次实际报告 match 换行差异；已运行 rustfmt 并再次 --check，退出 0。
+- 本轮验证：npm test 31/31，cargo test --lib --offline 42/42，npm run build、桌面 custom-protocol 构建和 git diff --check 通过。Windows CUA 后台验收 PID 18364、窗口 792038：进入额度设置切换三家后恢复默认，Debug 示例截图确认图标与百分比居中、分隔线及两端留白；已结束会话。未核验有效 API Key 的实时余额。
+- agent_usage.rs 按厂商认证状态识别接入方式并查询自定义 GET 余额，定向 Rust 测试退出码 0。
+- usagePreferences.ts 新增接口配置持久化、公共类型、校验和金额显示；Node 断言退出 0。
+- AgentUsage.tsx 轮询使用已保存配置并在配置变化后重查；rg 命中命令参数和效果依赖。
+- DesktopChrome.tsx 传入额度接口配置；rg 命中类型和组件。
+- 修正公共金额字符串和 AgentUsage 导入；金额断言通过。
+- AgentUsageSettings.tsx 新增单行品牌、悬停/键盘展开及 API 表单；TSX 语法诊断 0。
+- App.tsx 保存接口并连接设置和胶囊；SettingsPage.tsx 去掉独立分类；AgentSettings.tsx 底部挂载额度；DebugPanel.tsx 新增无请求、不可写入的额度表单预览。rg 命中四处接线。
+- AgentUsageSettings.tsx 预览自动滚到底部示例；rg 确认真实页面不触发自动滚动。
+- agent_usage.rs 本机自定义接口绕开代理，新增真实本机 HTTP GET 集成测试；全量 Rust 测试退出 0。
+- design.md 更新额度组位置、展开方式、接口约定和鉴权限制；rg 命中。
+- AgentSettings.tsx 等异步智能体目录填充后重新对齐 Debug 预览，前端构建退出 0。
+- 最终检查：npm test 31/31，Rust 45/45（包括本机 HTTP GET、JSON Pointer 和鉴权模式），前端与 desktop custom-protocol 构建通过。Windows CUA PID 5360 / 窗口 922426 使用后台 UIA 从 Debug 打开「额度接口设置」，确认内嵌示例、API 接入与保存表单；截图发现首次目录异步填充影响滚动，修正后前端构建通过，未再回放实际鼠标悬停和滚动。已结束 CUA 会话。
+- AgentUsageSettings.tsx 改为点按/键盘展开，移除标题示例后缀，复用上方智能体的行高和内边距，Switch 独立；TSX 诊断 0。
+- settings.css 让 Switch 所在的整行共用已有悬停底色；PostCSS 解析通过。
+- AgentUsage.tsx 左栏改为独立厂商触发器，显示当前厂商且移除浮窗示例字样；TSX 诊断 0。
+- agent-usage.css 改为单项高亮，保留分隔和顶部底部留白，增加指针从胶囊进入浮窗的连续命中区域；PostCSS 解析通过。
+- design.md 更新设置行点击才展开、整行高亮和胶囊分厂商联动；rg 命中。
+- Windows CUA 发现开关的读屏名称错误地包含字面量，已改为拼接真实厂商名称，rg 确认。
+- AgentUsage.tsx 按当前按钮的垂直中心定位浮层，仅在窗口边缘限位；rg 命中锚点、尺寸监听和定位。
+- agent-usage.css 浮窗位于胶囊右侧，取消整颗胶囊的底部定位；PostCSS 解析通过。
+- design.md 记录浮窗以当前按钮右侧居中和窗口边缘限位；rg 命中。
+- AgentUsage.tsx 显式按接入方式区分：账号仅显示周期额度，API 仅显示余额；rg 命中两个分支。
+- AgentUsageSettings.tsx 内嵌详情同样只显示对应类型的数据；rg 命中分支。
+- design.md 补记账号与 API 的数据展示互斥；rg 命中。
+- 本轮验证：前端构建、npm test 31/31、git diff --check 通过；锚点版桌面构建通过。Windows CUA PID 8676 / 窗口 4592764 验证设置行点按收起、再次展开；PID 30292 / 窗口 1579532 保存单厂商锚点截图，后台未回放实体鼠标悬停。会话已结束。
+- AgentUsageSettings.tsx 将币种改成可搜索的 Rain UI Select，保留旧值；Node 确认运行时提供 CNY、USD。
+- StartupUpdates.tsx 收起态入口无底色，5 秒未点自动隐藏，靠近右下角或键盘聚焦唤回；rg 确认计时及唤回路径。
+- desktop.css 更新入口悬停保持透明，超时隐藏但保留热区和键盘访问；PostCSS 解析通过。
+- design.md 记录更新入口 5 秒隐藏、重新唤回及币种 Select；rg 命中。
+- AgentUsageSettings.tsx 币种 Select 仅提供人民币和美元，旧配置不自动换币；保存时要求二选一。前端构建退出 0。
+- design.md 更新人民币 / 美元限制，rg 命中。
+- 币种最终版 npm run build、npm test 31/31 与 git diff --check 通过。Windows CUA PID 41552 / 窗口 1180146 验证更新面板收起后出现入口；随后目标窗口处于最小化，未取得 5 秒后的截图，也未切前台。已结束会话。
+- desktop.css 将右下角下载入口改为输入区选择器同款底色、内高光及 hover token，不改 5 秒定时；PostCSS 通过。
+- design.md 记录下载入口与输入区选择器共用底色；rg 命中。
+- 前端构建及 git diff --check 通过。本轮使用标准 FirstLight 二进制构建路径，不另建临时验收 exe。
+- 标准桌面构建未完成：Windows 无法替换 target/debug/firstlight.exe（os error 5）；未再创建临时 exe，未做桌面截图验收。
+- StartupUpdates.tsx 将 5 秒计时改到展开的更新浮窗，浮窗交互重计时，超时只收起列表；rg 确认原入口计时已移除。
+- desktop.css 移除更新图标自动隐藏样式，保留同款灰底；PostCSS 通过。
+- design.md 修正自动收起目标与用户交互口径；rg 命中。
+- 前端构建、npm test 31/31、git diff --check 通过。标准调试 EXE 正在运行；未关闭用户窗口、未新建临时 EXE，未回放桌面 5 秒计时。
+- StartupUpdates.tsx 展开时监听窗口内外部点击，只收起悬浮窗，不拦截外部按钮事件；TypeScript 检查退出 0。
+- design.md 记录点击外部立即收起；rg 命中。
+- SSH 调研已核对 core-libs da26bdd、remote-core/russh_runtime、FirstLight ACP 启动和插件需求，新增 docs/ssh-execution-plugin-design.md；章节与空白检查完成，仅方案，未改运行代码或连接远端。

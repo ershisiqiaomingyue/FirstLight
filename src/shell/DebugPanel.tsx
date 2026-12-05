@@ -21,6 +21,7 @@ export function DebugPanel({
   onPromptPreviewChange,
   onPreviewUpdates,
   onPreviewUsage,
+  onPreviewUsageSettings,
   onPreviewRemoval,
   onClose,
 }: {
@@ -30,6 +31,7 @@ export function DebugPanel({
   onPromptPreviewChange: (kind: PromptPreview) => void;
   onPreviewUpdates: (kind: NonNullable<UpdatePreview>) => void;
   onPreviewUsage: () => void;
+  onPreviewUsageSettings: () => void;
   onPreviewRemoval: (kind: RemovalPrompt["kind"]) => void;
   onClose: () => void;
 }) {
@@ -201,6 +203,7 @@ export function DebugPanel({
     { label: "删除对话确认", run: () => onPreviewRemoval("conversation") },
     { label: "版本更新", run: () => onPreviewUpdates("list") },
     { label: "智能体额度", run: onPreviewUsage },
+    { label: "额度接口设置", run: onPreviewUsageSettings },
     { label: "更新进度", run: () => onPreviewUpdates("progress") },
   ];
 

@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppIcon, Button, Tooltip, UICard } from "rain-ui";
 import { toast } from "sonner";
 import { AnimatedCircularProgressBar } from "../components/ui/animated-circular-progress-bar";
@@ -51,6 +51,8 @@ async function checkInstalledAgents(): Promise<AgentUpdate[]> {
   return results.filter((update): update is AgentUpdate => Boolean(update));
 }
 
+const panelIdleMs = 5_000;
+
 let startupCheck: Promise<Updates> | undefined;
 
 function checkStartupUpdates(): Promise<Updates> {
@@ -70,6 +72,24 @@ export function StartupUpdates({ preview, onDismissPreview }: {
   const [jobs, setJobs] = useState<UpdateJob[]>([]);
   const [demo, setDemo] = useState<{ id: string; progress: number; paused: boolean }>();
   const launcher = useRef<HTMLButtonElement>(null);
+  const panelElement = useRef<HTMLElement>(null);
+  const panelTimer = useRef<number | undefined>(undefined);
+
+  const minimizePanel = useCallback(() => {
+    if (preview) setPreviewMinimized(true);
+    else setPanel("minimized");
+  }, [preview]);
+
+  const resetPanelTimer = useCallback(() => {
+    window.clearTimeout(panelTimer.current);
+    panelTimer.current = window.setTimeout(() => {
+      const focused = document.activeElement;
+      const restoreFocus = focused?.matches(":focus-visible") && panelElement.current?.contains(focused);
+      minimizePanel();
+      if (restoreFocus) requestAnimationFrame(() => launcher.current?.focus());
+    }, panelIdleMs);
+  }, [minimizePanel]);
+
   // 任务表的权威副本。队列推进要在同一个 tick 里读到刚写下的阶段，state 拿不到。
   const activeJobs = useRef<UpdateJob[]>([]);
 
@@ -99,6 +119,22 @@ export function StartupUpdates({ preview, onDismissPreview }: {
   const updates = preview ? previewUpdates : availableUpdates;
   const count = updates ? Number(Boolean(updates.app)) + updates.agents.length : 0;
   const expanded = preview ? !previewMinimized : panel === "open" || (panel === "auto" && count > 0);
+  useEffect(() => {
+    if (!expanded) return;
+    resetPanelTimer();
+
+    function closeOnOutsideClick(event: MouseEvent) {
+      const element = panelElement.current;
+      if (element && !event.composedPath().includes(element)) minimizePanel();
+    }
+
+    document.addEventListener("click", closeOnOutsideClick, true);
+    return () => {
+      document.removeEventListener("click", closeOnOutsideClick, true);
+      window.clearTimeout(panelTimer.current);
+    };
+  }, [expanded, minimizePanel, resetPanelTimer]);
+
   if (!isTauri() && !preview) return null;
 
   function collapse(dismiss: boolean) {
@@ -202,10 +238,10 @@ export function StartupUpdates({ preview, onDismissPreview }: {
   }
 
   if (!expanded) return (
-    <div className="startup-updates fixed bottom-4 right-4 z-40">
+    <div className="startup-updates startup-update-launcher fixed bottom-4 right-4 z-40">
       <Tooltip asChild content="打开版本更新">
-        <Button ref={launcher} type="button" variant="surface" size="icon-sm" aria-label="打开版本更新"
-          className="relative rounded-full" aria-expanded={false}
+        <Button ref={launcher} type="button" variant="bare" size="icon-sm" aria-label="打开版本更新"
+          className="startup-update-trigger relative rounded-full" aria-expanded={false}
           icon={<AppIcon name="download" size={14} />} onClick={() => {
             if (preview) setPreviewMinimized(false);
             else setPanel("open");
@@ -219,7 +255,9 @@ export function StartupUpdates({ preview, onDismissPreview }: {
 
   return (
     <aside className="startup-updates fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)]"
-      aria-labelledby="startup-updates-heading">
+      ref={panelElement} aria-labelledby="startup-updates-heading"
+      onPointerMove={resetPanelTimer} onPointerDown={resetPanelTimer} onClick={resetPanelTimer}
+      onWheel={resetPanelTimer} onKeyDown={resetPanelTimer}>
       <UICard className="flex max-h-[min(420px,65vh)] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground shadow-lg">
         <div className="flex items-center justify-between gap-2 px-3 py-2">
           <h2 id="startup-updates-heading" className="text-sm font-semibold">{preview ? "可用更新（预览）" : "可用更新"}</h2>

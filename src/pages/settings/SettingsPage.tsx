@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppIcon, Button, Input, Select, UICard } from "rain-ui";
 import { AgentSettings } from "./AgentSettings";
 import { NetworkSettings } from "./NetworkSettings";
+import type { AgentUsageSettingsProps } from "./AgentUsageSettings";
 import "./settings.css";
 
 const groups = [
@@ -9,8 +10,8 @@ const groups = [
     { id: "appearance", label: "外观", icon: "sun", keywords: "颜色 主题 浅色 深色" },
   ] },
   { label: "开发环境", items: [
-    { id: "agents", label: "智能体", icon: "bot", keywords: "Agent CLI 模型 DeepSeek Claude Codex 思考强度 交互模式" },
-    { id: "network", label: "网络", icon: "settings", keywords: "代理 proxy HTTP HTTPS 网络" },
+    { id: "agents", label: "智能体", icon: "bot", keywords: "Agent CLI 模型 DeepSeek Claude Codex 思考强度 交互模式 额度 用量 余额 胶囊" },
+      { id: "network", label: "网络", icon: "settings", keywords: "代理 proxy HTTP HTTPS 网络" },
   ] },
 ] as const;
 type SettingsSection = (typeof groups)[number]["items"][number]["id"];
@@ -22,7 +23,11 @@ const themes = [
 ];
 
 const themeKey = "firstlight.appearance";
-export function SettingsPage({ active }: { active: boolean }) {
+export function SettingsPage({ active, usage, onDismissUsagePreview }: {
+  active: boolean;
+  usage: AgentUsageSettingsProps;
+  onDismissUsagePreview: () => void;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [section, setSection] = useState<SettingsSection>("appearance");
@@ -49,6 +54,8 @@ export function SettingsPage({ active }: { active: boolean }) {
     if (active) heading.current?.focus();
   }, [active]);
 
+  useEffect(() => { if (usage.preview) { setSection("agents"); setSearch(""); } }, [usage.preview]);
+
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const visibleGroups = groups.map((group) => ({
     ...group,
@@ -59,6 +66,7 @@ export function SettingsPage({ active }: { active: boolean }) {
   })).filter((group) => group.items.length);
 
   function selectSection(next: SettingsSection) {
+    if (usage.preview) onDismissUsagePreview();
     if (next !== section) content.current?.scrollTo({ top: 0 });
     setSection(next);
   }
@@ -111,7 +119,7 @@ export function SettingsPage({ active }: { active: boolean }) {
               </UICard>
             </section>
           )}
-          {section === "agents" && <AgentSettings active={active} />}
+          {section === "agents" && <AgentSettings active={active} usage={usage} />}
           {section === "network" && <NetworkSettings />}
         </div>
       </div>

@@ -1,40 +1,59 @@
 .agent-usage {
   position: relative;
-}
-
-.agent-usage-trigger {
   width: 36px;
-  height: auto;
-  min-height: 0;
-  display: grid;
-  justify-items: center;
-  gap: 5px;
-  padding: 6px 0;
+  padding: 7px 2px;
   border: 1px solid hsl(var(--border));
   border-radius: 99px;
   color: hsl(var(--muted-foreground));
   background: var(--floating-surface);
 }
 
-.agent-usage-trigger:hover,
-.agent-usage-trigger[aria-expanded="true"] {
-  background: var(--desktop-selection);
-  color: hsl(var(--foreground));
-}
-
-.agent-usage-mini {
+.agent-usage .agent-usage-mini {
   display: grid;
   justify-items: center;
-  gap: 2px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  gap: 3px;
+  padding: 5px 0;
+  border-radius: 99px;
+  color: inherit;
+  text-align: center;
   font-size: 9px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
+.agent-usage .agent-usage-mini[aria-expanded="true"] {
+  background: color-mix(in srgb, hsl(var(--foreground)) 12%, transparent);
+  color: hsl(var(--foreground));
+}
+
+.agent-usage-slot + .agent-usage-slot::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 1px;
+  margin: 2px auto;
+  background: hsl(var(--muted-foreground) / 0.35);
+}
+
+.agent-usage-mini-status {
+  font-size: 8px;
+  line-height: 1.2;
+}
+
+.agent-usage-mini-balance {
+  width: 30px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .agent-usage-flyout {
   position: absolute;
   z-index: 30;
-  bottom: 0;
+  top: 0;
   left: 100%;
   padding-left: 8px;
 }
@@ -52,19 +71,17 @@
   font-size: 12px;
 }
 
-.agent-usage-heading,
-.agent-usage-provider h3 {
+.agent-usage-heading {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 0;
+  font-weight: 600;
 }
 
-.agent-usage-heading { justify-content: space-between; }
-.agent-usage-heading span,
 .agent-usage-provider p,
 .agent-usage-window small { color: hsl(var(--muted-foreground)); }
-.agent-usage-provider { margin-top: 10px; border-top: 1px solid hsl(var(--border)); padding-top: 10px; }
-.agent-usage-provider h3 { margin: 0; font-weight: 600; }
+.agent-usage-provider { margin-top: 8px; border-top: 1px solid hsl(var(--border)); }
 .agent-usage-provider p { margin: 6px 0 0; }
 
 .agent-usage-window {

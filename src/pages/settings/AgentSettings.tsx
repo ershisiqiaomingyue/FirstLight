@@ -1,3 +1,4 @@
+import { AgentUsageSettings, type AgentUsageSettingsProps } from "./AgentUsageSettings";
 import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { AppIcon, Button, Select, Switch, Tooltip } from "rain-ui";
@@ -39,7 +40,7 @@ function isInstalled(engine: Engine): boolean {
  * 检测和安装都在后端（`refresh_agents` / `install_agent`），这里只负责把结果显示出来，
  * 所以浏览器里打开就是一句说明，不会假装检测过。
  */
-export function AgentSettings({ active }: { active: boolean }) {
+export function AgentSettings({ active, usage }: { active: boolean; usage: AgentUsageSettingsProps }) {
   const [engines, setEngines] = useState<Engine[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [phase, setPhase] = useState<UpdatePhase | null>(null);
@@ -51,6 +52,14 @@ export function AgentSettings({ active }: { active: boolean }) {
   const [loadingOptions, setLoadingOptions] = useState<Record<string, boolean>>({});
   const [optionsErrors, setOptionsErrors] = useState<Record<string, string>>({});
   const desktop = isTauri();
+
+  useEffect(() => {
+    if (!active || !usage.preview || engines === null) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById("agent-usage-settings")?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, engines, usage.preview]);
 
   useEffect(() => {
     const bump = () => setVersion((value) => value + 1);
@@ -238,6 +247,7 @@ export function AgentSettings({ active }: { active: boolean }) {
           </div>
         ))}
       </div>
+      <AgentUsageSettings {...usage} />
     </section>
   );
 }

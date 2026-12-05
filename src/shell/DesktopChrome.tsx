@@ -5,6 +5,7 @@ import {
   AppIcon, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Popover, PopoverContent, PopoverTrigger, Tooltip,
 } from "rain-ui";
+import type { UsageEndpoints, UsageProviderId } from "./usagePreferences";
 import { AgentUsage } from "./AgentUsage";
 import { DebugPanel } from "./DebugPanel";
 
@@ -92,7 +93,9 @@ export function DesktopMenu({ surface, onNavigate, onNew, debug }: NavigationPro
   );
 }
 
-export function DesktopNavigation({ surface, onNavigate, usagePreview, onDismissUsagePreview }: NavigationProps & {
+export function DesktopNavigation({ surface, onNavigate, usageProviders, usageEndpoints, usagePreview, onDismissUsagePreview }: NavigationProps & {
+  usageProviders: UsageProviderId[];
+  usageEndpoints: UsageEndpoints;
   usagePreview: boolean;
   onDismissUsagePreview: () => void;
 }) {
@@ -112,7 +115,7 @@ export function DesktopNavigation({ surface, onNavigate, usagePreview, onDismiss
         </Tooltip>
       ))}
       <div className="desktop-nav-bottom">
-        <AgentUsage preview={usagePreview} onDismissPreview={onDismissUsagePreview} />
+        <AgentUsage providers={usageProviders} endpoints={usageEndpoints} preview={usagePreview} onDismissPreview={onDismissUsagePreview} />
         <Tooltip asChild content="设置">
           <Button variant="ghost" size="icon" className="desktop-nav-item"
             data-destination="settings"
